@@ -1,0 +1,40 @@
+{
+  "expo": {
+    "name": "Jai Shivaray Admin",
+    "slug": "jai-shivaray-admin",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "backgroundColor": "#071A3D"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#E51E2A"
+      },
+      "package": "com.jaishivaray.admin"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.jaishivaray.admin"
+    },
+    "plugins": [
+      "expo-status-bar",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ],
+      "expo-sharing"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "3f3cfb4f-33a0-4a47-b32d-6ac403a669b2"
+      }
+    },
+    "owner": "chetan_patil8767"
+  }
+}
