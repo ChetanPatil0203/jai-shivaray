@@ -14,12 +14,15 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "http://192.168.129.170:5000/api"
+        "EXPO_PUBLIC_API_URL": "https://jai-shivaray.onrender.com/api"
       }
     },
     "production": {
       "android": {
         "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://jai-shivaray.onrender.com/api"
       }
     }
   },

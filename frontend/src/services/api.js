@@ -1,44 +1,14 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import Constants from 'expo-constants';
-import { NativeModules, Platform } from 'react-native';
+import { Platform } from 'react-native';
 
 const TOKEN_STORAGE_KEY = 'jsk_admin_token';
-
-function extractHost(uri) {
-  if (!uri || typeof uri !== 'string') return '';
-  const cleaned = uri.replace(/^https?:\/\//, '');
-  const hostPort = cleaned.split('/')[0];
-  return hostPort.split(':')[0] || '';
-}
+const CLOUD_API_URL = 'https://jai-shivaray.onrender.com/api';
 
 function resolveApiBaseUrl() {
-  if (Platform.OS === 'web') {
-    if (typeof window !== 'undefined' && window.location?.hostname) {
-      return `http://${window.location.hostname}:5000/api`;
-    }
-    return 'http://localhost:5000/api';
-  }
   if (typeof process !== 'undefined' && process.env?.EXPO_PUBLIC_API_URL) {
     return process.env.EXPO_PUBLIC_API_URL.replace(/\/$/, '');
   }
-  const hostUri =
-    Constants?.expoConfig?.hostUri ||
-    Constants?.manifest2?.extra?.expoGo?.debuggerHost ||
-    Constants?.manifest?.debuggerHost ||
-    '';
-  const expoHost = extractHost(hostUri);
-  if (expoHost) {
-    return `http://${expoHost}:5000/api`;
-  }
-  const scriptUrl = NativeModules?.SourceCode?.scriptURL || '';
-  const scriptHost = extractHost(scriptUrl);
-  if (scriptHost) {
-    return `http://${scriptHost}:5000/api`;
-  }
-  if (Platform.OS === 'android') {
-    return 'http://10.0.2.2:5000/api';
-  }
-  return 'http://localhost:5000/api';
+  return CLOUD_API_URL;
 }
 
 function normalizeServerUrl(input) {
@@ -119,7 +89,7 @@ export function setAuthToken(token) {
   }
 }
 
-async function request(path, { method = 'GET', body, auth = true, timeoutMs = 8000 } = {}) {
+async function request(path, { method = 'GET', body, auth = true, timeoutMs = 35000 } = {}) {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
 
@@ -151,8 +121,8 @@ async function request(path, { method = 'GET', body, auth = true, timeoutMs = 80
 }
 
 export const api = {
-  health: () => request('/health', { auth: false, timeoutMs: 1800 }),
-  sync: (payload) => request('/sync', { method: 'POST', body: payload, timeoutMs: 6000 }),
+  health: () => request('/health', { auth: false, timeoutMs: 45000 }),
+  sync: (payload) => request('/sync', { method: 'POST', body: payload, timeoutMs: 45000 }),
   login: (usernameOrPhone, password) =>
     request('/auth/login', {
       method: 'POST',

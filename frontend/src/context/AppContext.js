@@ -172,7 +172,7 @@ export function AppProvider({ children }) {
       return {
         ok: false,
         offline: true,
-        error: err?.message || 'Laptop backend unreachable. Data is saved safely on phone.',
+        error: err?.message || 'Cloud server unreachable. Data is saved safely on phone.',
       };
     } finally {
       syncInFlightRef.current = false;
@@ -210,12 +210,15 @@ export function AppProvider({ children }) {
         setNotificationPrefsState(saved.notificationPrefs);
         setPendingSync(Boolean(saved.pendingSync));
         setLastSyncedAt(saved.lastSyncedAt || null);
-        setServerUrl(saved.serverUrl || '');
+        const savedServer = String(saved.serverUrl || '').trim();
+        const isStaleLanUrl = /^(https?:\/\/)?(192\.168\.|10\.|127\.0\.0\.1|localhost)/i.test(savedServer);
+        const effectiveSavedServer = isStaleLanUrl ? '' : savedServer;
+        setServerUrl(effectiveSavedServer);
         setDeletedBlocks(saved.deletedBlocks || []);
         setDeletedMembershipIds(saved.deletedMembershipIds || []);
         setDeletedExpenseIds(saved.deletedExpenseIds || []);
-        if (saved.serverUrl) {
-          setApiBaseUrlOverride(saved.serverUrl);
+        if (effectiveSavedServer) {
+          setApiBaseUrlOverride(effectiveSavedServer);
         }
       }
       hydratedRef.current = true;

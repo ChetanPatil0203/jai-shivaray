@@ -127,7 +127,7 @@ export function MoreScreen({ navigation }) {
     const res = await syncWithBackend({ silent: false });
     if (res?.ok) {
       setSyncTone('success');
-      setSyncMsg(`Connected & synced with Laptop MySQL (${getApiBaseUrl()}).`);
+      setSyncMsg(`Connected & synced with Cloud MySQL (${getApiBaseUrl()}).`);
     } else {
       setSyncTone('danger');
       setSyncMsg(`Server URL updated to ${getApiBaseUrl()}. Turn on backend to sync.`);
