@@ -4,13 +4,15 @@
     "slug": "jai-shivaray-admin",
     "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "./src/assets/app-icon.png",
     "userInterfaceStyle": "light",
     "splash": {
       "backgroundColor": "#071A3D"
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E51E2A"
+        "foregroundImage": "./src/assets/app-icon.png",
+        "backgroundColor": "#071A3D"
       },
       "package": "com.jaishivaray.admin"
     },
