@@ -51,6 +51,10 @@ export function SplashScreen({ navigation }) {
   const slideAnim = useRef(new Animated.Value(18)).current;
 
   useEffect(() => {
+    api.health().catch(() => {});
+  }, []);
+
+  useEffect(() => {
     const useNative = Platform.OS !== 'web';
     Animated.parallel([
       Animated.timing(fadeAnim, { toValue: 1, duration: 600, useNativeDriver: useNative }),
@@ -249,6 +253,7 @@ export function LoginScreen({ navigation }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [syncHint, setSyncHint] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
@@ -264,8 +269,37 @@ export function LoginScreen({ navigation }) {
     }
 
     setError('');
+    setSyncHint('');
     setLoading(true);
+    const hintTimer = setTimeout(() => {
+      setSyncHint('Waking cloud server & syncing bookings (first open may take 20–40s)...');
+    }, 1500);
+
+    try {
+      const remoteRes = await api.login(cleanUsername, password);
+      if (remoteRes?.token) {
+        setAuthToken(remoteRes.token);
+        setSyncHint('Syncing court bookings from cloud...');
+        await syncWithBackend({ silent: false });
+        clearTimeout(hintTimer);
+        setSyncHint('');
+        setLoading(false);
+        navigation.replace('Main');
+        return;
+      }
+    } catch (err) {
+      if (err?.status === 400 || err?.status === 401) {
+        clearTimeout(hintTimer);
+        setSyncHint('');
+        setLoading(false);
+        setError(err.message || 'Invalid username or password.');
+        return;
+      }
+    }
+
     const localRes = await verifyOfflineLogin(cleanUsername, password);
+    clearTimeout(hintTimer);
+    setSyncHint('');
     if (localRes?.ok) {
       setAuthToken(LOCAL_OFFLINE_TOKEN);
       syncWithBackend({ silent: true });
@@ -360,6 +394,8 @@ export function LoginScreen({ navigation }) {
                     loading={loading}
                     style={{ marginTop: 14 }}
                   />
+
+                  {syncHint ? <Text style={styles.authSyncHint}>{syncHint}</Text> : null}
                 </View>
 
                 <View style={styles.cardFooterWrap}>
@@ -862,6 +898,13 @@ const styles = StyleSheet.create({
     color: colors.danger,
     fontSize: 12.5,
     fontWeight: '600',
+    marginTop: 10,
+  },
+  authSyncHint: {
+    color: '#071A3D',
+    fontSize: 12,
+    fontWeight: '600',
+    textAlign: 'center',
     marginTop: 10,
   },
   saffronBtn: {

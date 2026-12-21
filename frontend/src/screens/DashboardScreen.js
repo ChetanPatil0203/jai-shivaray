@@ -1,5 +1,6 @@
-import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback } from 'react';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import {
@@ -10,13 +11,16 @@ import {
   CalendarDays,
   CalendarPlus,
   Check,
+  CheckCircle2,
   ChevronRight,
   Clock3,
   LayoutGrid,
   LockKeyhole,
   QrCode,
+  RefreshCw,
   TrendingUp,
   UsersRound,
+  WifiOff,
   X,
 } from 'lucide-react-native';
 import { Badge, Card, ProgressBar, SectionTitle } from '../components/ui';
@@ -106,9 +110,20 @@ export default function DashboardScreen({ navigation }) {
     notifications,
     adminProfile,
     courtSettings,
+    backendConnected,
+    pendingSync,
+    syncing,
+    lastSyncedAt,
+    syncWithBackend,
     getSlotsForDate,
     updatePayment,
   } = useApp();
+
+  useFocusEffect(
+    useCallback(() => {
+      syncWithBackend({ silent: true });
+    }, [syncWithBackend]),
+  );
 
   const todayKey = toDateKey(0);
   const yesterdayKey = toDateKey(-1);
@@ -148,6 +163,14 @@ export default function DashboardScreen({ navigation }) {
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
+        refreshControl={
+          <RefreshControl
+            refreshing={syncing}
+            onRefresh={() => syncWithBackend({ silent: false })}
+            colors={[colors.red]}
+            tintColor={colors.red}
+          />
+        }
       >
         {/* Top Crimson Brand Header */}
         <View style={styles.topBanner}>
@@ -305,6 +328,33 @@ export default function DashboardScreen({ navigation }) {
                 height={7}
               />
             </View>
+          </Pressable>
+
+          <Pressable
+            onPress={() => syncWithBackend({ silent: false })}
+            style={({ pressed }) => [
+              styles.syncStrip,
+              backendConnected && !pendingSync ? styles.syncStripLive : styles.syncStripWarn,
+              pressed && { opacity: 0.85 },
+            ]}
+          >
+            <View style={styles.syncStripLeft}>
+              {syncing ? (
+                <RefreshCw size={14} color={colors.navy} strokeWidth={2.3} />
+              ) : backendConnected && !pendingSync ? (
+                <CheckCircle2 size={14} color={colors.success} strokeWidth={2.3} />
+              ) : (
+                <WifiOff size={14} color={colors.warning} strokeWidth={2.3} />
+              )}
+              <Text style={styles.syncStripText} numberOfLines={1}>
+                {syncing
+                  ? 'Syncing cloud bookings...'
+                  : backendConnected && !pendingSync
+                    ? `Cloud Live${lastSyncedAt ? ` · Synced ${lastSyncedAt}` : ''}`
+                    : 'Tap to sync with cloud database'}
+              </Text>
+            </View>
+            <Text style={styles.syncStripAction}>{syncing ? 'Wait' : 'Sync'}</Text>
           </Pressable>
 
           {/* Quick Actions */}
@@ -941,4 +991,40 @@ const styles = StyleSheet.create({
     borderColor: colors.redBorder,
   },
   inlineQrText: { color: colors.red, fontSize: 11, fontWeight: '800' },
+  syncStrip: {
+    marginTop: 12,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  syncStripLive: {
+    backgroundColor: '#F0FDF4',
+    borderColor: '#BBF7D0',
+  },
+  syncStripWarn: {
+    backgroundColor: '#FFFBEB',
+    borderColor: '#FDE68A',
+  },
+  syncStripLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    flex: 1,
+  },
+  syncStripText: {
+    color: colors.navy,
+    fontSize: 12,
+    fontWeight: '700',
+    flex: 1,
+  },
+  syncStripAction: {
+    color: colors.red,
+    fontSize: 12,
+    fontWeight: '800',
+  },
 });

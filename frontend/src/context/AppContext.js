@@ -249,7 +249,7 @@ export function AppProvider({ children }) {
       if (AppState.currentState === 'active' && hydratedRef.current && getAuthToken()) {
         syncWithBackend({ silent: true });
       }
-    }, 15000);
+    }, 8000);
     return () => clearInterval(poll);
   }, [authReady, syncWithBackend]);
 

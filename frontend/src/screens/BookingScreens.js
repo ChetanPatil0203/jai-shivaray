@@ -1,16 +1,18 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   FlatList,
   KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   Share,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import {
   Banknote,
   CalendarDays,
@@ -58,7 +60,13 @@ import {
 import { colors, radius, shadow } from '../theme';
 
 export function BookingsScreen({ navigation }) {
-  const { bookings, courtSettings } = useApp();
+  const { bookings, courtSettings, syncing, syncWithBackend } = useApp();
+
+  useFocusEffect(
+    useCallback(() => {
+      syncWithBackend({ silent: true });
+    }, [syncWithBackend]),
+  );
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [dateFilter, setDateFilter] = useState('All Dates');
@@ -204,6 +212,14 @@ export function BookingsScreen({ navigation }) {
         renderItem={renderBooking}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.listPad}
+        refreshControl={
+          <RefreshControl
+            refreshing={syncing}
+            onRefresh={() => syncWithBackend({ silent: false })}
+            colors={[colors.red]}
+            tintColor={colors.red}
+          />
+        }
         ListHeaderComponent={
           <View style={styles.listHeader}>
             <SearchBox
@@ -281,12 +297,21 @@ export function BookingsScreen({ navigation }) {
           </View>
         }
         ListEmptyComponent={
-          <EmptyState
-            title="No matching bookings"
-            body="Try clearing search keywords or switching status, date, or payment filters."
-            actionLabel="Reset Filters"
-            onAction={resetAllFilters}
-          />
+          syncing && bookings.length === 0 ? (
+            <EmptyState
+              title="Syncing bookings from cloud..."
+              body="Connecting to Jai Shivaray cloud database. Please wait a moment."
+              actionLabel="Retry Sync"
+              onAction={() => syncWithBackend({ silent: false })}
+            />
+          ) : (
+            <EmptyState
+              title="No matching bookings"
+              body="Try clearing search keywords or switching status, date, or payment filters."
+              actionLabel="Reset Filters"
+              onAction={resetAllFilters}
+            />
+          )
         }
       />
 
