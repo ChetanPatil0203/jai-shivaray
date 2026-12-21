@@ -15,6 +15,7 @@ const settingsRoutes = require('./routes/settingsRoutes');
 const membershipRoutes = require('./routes/membershipRoutes');
 const expenseRoutes = require('./routes/expenseRoutes');
 const syncRoutes = require('./routes/syncRoutes');
+const publicRoutes = require('./routes/publicRoutes');
 
 const app = express();
 const PORT = Number(process.env.PORT || 5000);
@@ -43,6 +44,7 @@ app.use('/api/settings', settingsRoutes);
 app.use('/api/memberships', membershipRoutes);
 app.use('/api/expenses', expenseRoutes);
 app.use('/api/sync', syncRoutes);
+app.use('/api/public', publicRoutes);
 
 // Global error handler
 app.use((err, req, res, _next) => {

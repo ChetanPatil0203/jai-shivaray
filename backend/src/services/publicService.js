@@ -1,0 +1,473 @@
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+const { pool } = require('../config/db');
+const {
+  BASE_TIME_SLOTS,
+  diffDays,
+  doTimeSlotsOverlap,
+  makeId,
+  mapBooking,
+  mapSettings,
+  normalizePhoneDigits,
+  parseTimeRangeHours,
+} = require('../db/mappers');
+const { signCustomerToken } = require('../middleware/auth');
+const AppError = require('../utils/AppError');
+
+const JWT_SECRET = process.env.JWT_SECRET || 'jai-shivaray-kelivanam-secret-2025';
+const COURT_ADDRESS =
+  'Service Road, beside Jain Mandir and behind Gujral Petrol Pump, Dadawadi, Jalgaon';
+
+function getIstNow() {
+  const now = new Date();
+  const dateFormatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const hourFormatter = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Kolkata',
+    hour12: false,
+    hour: '2-digit',
+  });
+  const dateKey = dateFormatter.format(now);
+  const hourRaw = Number(hourFormatter.format(now));
+  const hour = Number.isNaN(hourRaw) ? now.getHours() : hourRaw === 24 ? 0 : hourRaw;
+  return { dateKey, hour };
+}
+
+function normalizeDateParam(input, fallbackDateKey) {
+  const raw = String(input || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  return fallbackDateKey;
+}
+
+function normalizeTenDigitPhone(rawPhone) {
+  const digits = normalizePhoneDigits(rawPhone);
+  if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2);
+  if (digits.length === 11 && digits.startsWith('0')) return digits.slice(1);
+  return digits;
+}
+
+function sanitizeCustomerBooking(booking, todayKey, currentHour) {
+  const parsed = parseTimeRangeHours(booking.time);
+  const endHour = parsed?.endHour ?? 23;
+  const startHour = parsed?.startHour ?? 5;
+
+  let category = 'Upcoming';
+  if (booking.status === 'Cancelled') {
+    category = 'Cancelled';
+  } else if (booking.date < todayKey || (booking.date === todayKey && endHour <= currentHour)) {
+    category = 'Completed';
+  }
+
+  const canCancel =
+    booking.status !== 'Cancelled' &&
+    (booking.date > todayKey || (booking.date === todayKey && startHour > currentHour));
+
+  return {
+    id: booking.id,
+    customer: booking.customer,
+    phone: booking.phone,
+    date: booking.date,
+    time: booking.time,
+    durationHours: booking.durationHours || 1,
+    court: booking.court,
+    status: booking.status,
+    amount: booking.amount,
+    payment: booking.payment,
+    method: booking.method,
+    paymentLabel: 'Pay at Court',
+    paymentStatusLabel: booking.payment === 'Paid' ? 'Paid' : 'Pending',
+    category,
+    canCancel,
+    createdAt: booking.createdAt,
+  };
+}
+
+async function getPublicInfo() {
+  const [settingsRows] = await pool.query('SELECT * FROM court_settings WHERE id = 1');
+  const [adminRows] = await pool.query('SELECT phone FROM admins ORDER BY id ASC LIMIT 1');
+  const mapped = settingsRows.length ? mapSettings(settingsRows[0]) : null;
+  const courtSettings = mapped?.courtSettings || {
+    courtName: 'Jai Shivaray Kelivanam Badminton Court',
+    shortName: 'Jai Shivaray Kelivanam',
+    courtCount: 1,
+    courtLabel: 'Court 1 · Wooden Pro Surface',
+    openingTime: '5:00 AM',
+    closingTime: '11:00 PM',
+    slotDuration: '1 Hour',
+    pricePerHour: 300,
+    location: COURT_ADDRESS,
+    upiId: 'jaishivaray@upi',
+  };
+
+  return {
+    courtName: courtSettings.courtName,
+    shortName: courtSettings.shortName,
+    courtCount: Number(courtSettings.courtCount || 1),
+    courtLabel: courtSettings.courtLabel || 'Court 1 · Wooden Pro Surface',
+    openingTime: courtSettings.openingTime || '5:00 AM',
+    closingTime: courtSettings.closingTime || '11:00 PM',
+    slotDuration: courtSettings.slotDuration || '1 Hour',
+    pricePerHour: Number(courtSettings.pricePerHour || 300),
+    address: COURT_ADDRESS,
+    contactPhone: adminRows[0]?.phone || '98765 10001',
+    upiId: courtSettings.upiId || 'jaishivaray@upi',
+    paymentMode: 'Pay at Court (Cash / Online QR)',
+  };
+}
+
+async function getPublicSlots(dateInput) {
+  const { dateKey: todayKey, hour: currentHour } = getIstNow();
+  const dateKey = normalizeDateParam(dateInput, todayKey);
+  const isPastDate = dateKey < todayKey;
+
+  const [bookingRows] = await pool.query(
+    "SELECT time_slot FROM bookings WHERE booking_date = ? AND status <> 'Cancelled'",
+    [dateKey],
+  );
+  const [blockedRows] = await pool.query(
+    'SELECT time_slot, reason FROM blocked_slots WHERE slot_date = ?',
+    [dateKey],
+  );
+  const [[settingsRow]] = await pool.query('SELECT price_per_hour FROM court_settings WHERE id = 1');
+  const pricePerHour = Number(settingsRow?.price_per_hour ?? 300);
+
+  const blockMap = {};
+  for (const r of blockedRows) {
+    blockMap[r.time_slot] = r.reason;
+  }
+
+  const slots = BASE_TIME_SLOTS.map((base) => {
+    const isBooked = bookingRows.some((b) => doTimeSlotsOverlap(b.time_slot, base.time));
+    const blockReason = blockMap[base.time] || '';
+    const isPastSlot = isPastDate || (dateKey === todayKey && base.hour <= currentHour);
+
+    let status = 'Available';
+    if (isBooked) status = 'Booked';
+    else if (blockReason) status = 'Blocked';
+
+    return {
+      index: base.index,
+      hour: base.hour,
+      time: base.time,
+      shortTime: base.shortTime,
+      period: base.period,
+      status,
+      isPast: isPastSlot,
+      selectable: status === 'Available' && !isPastSlot,
+      blockReason: status === 'Blocked' ? blockReason || 'Court Reserved' : '',
+    };
+  });
+
+  return {
+    date: dateKey,
+    todayDate: todayKey,
+    currentIstHour: currentHour,
+    isPastDate,
+    pricePerHour,
+    slots,
+  };
+}
+
+async function createCustomerBooking({ customer, phone, email, date, time, paymentMethod = 'Cash' }) {
+  const cleanName = String(customer || '').trim();
+  const cleanEmail = String(email || '').trim();
+  const digits = normalizeTenDigitPhone(phone);
+
+  if (cleanName.length < 2) {
+    throw new AppError(400, 'Please enter your full name (minimum 2 characters).');
+  }
+  if (!/^[6-9]\d{9}$/.test(digits) && digits.length !== 10) {
+    throw new AppError(400, 'Please enter a valid 10-digit mobile number.');
+  }
+  if (digits.length !== 10) {
+    throw new AppError(400, 'Please enter a valid 10-digit mobile number.');
+  }
+  if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new AppError(400, 'Please enter a valid email address or leave it blank.');
+  }
+
+  const { dateKey: todayKey, hour: currentHour } = getIstNow();
+  const dateKey = normalizeDateParam(date, '');
+  if (!dateKey) {
+    throw new AppError(400, 'Please select a valid booking date.');
+  }
+  if (dateKey < todayKey) {
+    throw new AppError(400, 'Past dates cannot be booked.');
+  }
+  if (diffDays(todayKey, dateKey) > 60) {
+    throw new AppError(400, 'Bookings are open up to 60 days in advance.');
+  }
+
+  const matchedSlot = BASE_TIME_SLOTS.find((s) => s.time === String(time || '').trim());
+  if (!matchedSlot) {
+    throw new AppError(400, 'Please select a valid 1-hour court slot.');
+  }
+  if (dateKey === todayKey && matchedSlot.hour <= currentHour) {
+    throw new AppError(400, 'This time slot has already passed for today. Choose an upcoming slot.');
+  }
+
+  const method = paymentMethod === 'Online / QR' ? 'Online / QR' : 'Cash';
+  const conn = await pool.getConnection();
+
+  try {
+    await conn.beginTransaction();
+
+    const [activeRows] = await conn.query(
+      "SELECT id, time_slot FROM bookings WHERE booking_date = ? AND status <> 'Cancelled' FOR UPDATE",
+      [dateKey],
+    );
+    if (activeRows.some((b) => doTimeSlotsOverlap(b.time_slot, matchedSlot.time))) {
+      await conn.rollback();
+      throw new AppError(409, 'Sorry, this slot was just booked by another player. Please choose another time.');
+    }
+
+    const [blockedRows] = await conn.query(
+      'SELECT id FROM blocked_slots WHERE slot_date = ? AND time_slot = ? FOR UPDATE',
+      [dateKey, matchedSlot.time],
+    );
+    if (blockedRows.length > 0) {
+      await conn.rollback();
+      throw new AppError(409, 'This slot is blocked by the court management. Please choose another slot.');
+    }
+
+    const [[settingsRow]] = await conn.query(
+      'SELECT price_per_hour, booking_alerts FROM court_settings WHERE id = 1',
+    );
+    const fee = Number(settingsRow?.price_per_hour ?? 300);
+
+    const [idRows] = await conn.query('SELECT id FROM bookings FOR UPDATE');
+    let maxNum = 1052;
+    for (const r of idRows) {
+      const n = Number(String(r.id).replace(/\D/g, ''));
+      if (!Number.isNaN(n) && n > maxNum) maxNum = n;
+    }
+    const bookingId = `JSK-${maxNum + 1}`;
+
+    const [allCustomers] = await conn.query('SELECT * FROM customers FOR UPDATE');
+    const existingCust = allCustomers.find((c) => normalizeTenDigitPhone(c.phone) === digits);
+    let customerId = existingCust?.id;
+
+    if (!customerId) {
+      let maxCust = 208;
+      for (const c of allCustomers) {
+        const n = Number(String(c.id).replace(/\D/g, ''));
+        if (!Number.isNaN(n) && n > maxCust) maxCust = n;
+      }
+      customerId = `C-${maxCust + 1}`;
+      await conn.query(
+        `INSERT INTO customers (id, name, phone, bookings_count, total_spent, last_visit, favorite_slot, tier)
+         VALUES (?, ?, ?, 1, 0, ?, ?, 'New')`,
+        [customerId, cleanName, digits, dateKey, matchedSlot.time],
+      );
+    } else {
+      await conn.query(
+        `UPDATE customers
+         SET name = ?, bookings_count = bookings_count + 1, last_visit = ?
+         WHERE id = ?`,
+        [cleanName, dateKey, customerId],
+      );
+    }
+
+    const note = cleanEmail ? `Website booking (${cleanEmail})` : 'Website booking · Pay at Court';
+    await conn.query(
+      `INSERT INTO bookings
+        (id, customer_id, customer_name, phone, booking_date, time_slot, court, status, source, court_fee, addons_json, addons_total, amount, payment_status, payment_method, payment_note, created_label, paid_at_label)
+       VALUES (?, ?, ?, ?, ?, ?, 'Court 1', 'Confirmed', 'Manual', ?, NULL, 0, ?, 'Unpaid', ?, ?, 'Just now', NULL)`,
+      [bookingId, customerId, cleanName, digits, dateKey, matchedSlot.time, fee, fee, method, note],
+    );
+
+    await conn.query(
+      'INSERT INTO activities (id, title, detail, time_label, tone) VALUES (?, ?, ?, ?, ?)',
+      [makeId('A'), 'New website booking', `${cleanName} · ${dateKey}, ${matchedSlot.time}`, 'Just now', 'primary'],
+    );
+
+    if (settingsRow?.booking_alerts) {
+      await conn.query(
+        'INSERT INTO notifications (id, title, body, time_label, is_read, type, booking_id) VALUES (?, ?, ?, ?, 0, ?, ?)',
+        [
+          makeId('N'),
+          'New website booking',
+          `${cleanName} (${digits}) booked Court 1 for ${dateKey}, ${matchedSlot.time} (₹${fee} Pay at Court).`,
+          'Just now',
+          'booking',
+          bookingId,
+        ],
+      );
+    }
+
+    const [insertedRows] = await conn.query('SELECT * FROM bookings WHERE id = ?', [bookingId]);
+    await conn.commit();
+
+    const mapped = mapBooking(insertedRows[0]);
+    return {
+      booking: sanitizeCustomerBooking(mapped, todayKey, currentHour),
+      customerToken: signCustomerToken(digits),
+    };
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
+async function requestCustomerOtp({ phone }) {
+  const digits = normalizeTenDigitPhone(phone);
+  if (digits.length !== 10) {
+    throw new AppError(400, 'Enter a valid 10-digit mobile number.');
+  }
+
+  const otp = String(Math.floor(1000 + Math.random() * 9000));
+  const otpHash = await bcrypt.hash(otp, 8);
+  const challengeToken = jwt.sign(
+    { kind: 'customer_otp', phoneDigits: digits, otpHash },
+    JWT_SECRET,
+    { expiresIn: '10m' },
+  );
+
+  console.log(`[Customer OTP] Mobile ${digits}: ${otp} (valid 10m)`);
+
+  return {
+    sent: true,
+    phone: digits,
+    expiresInMinutes: 10,
+    challengeToken,
+    smsMode: process.env.SMS_PROVIDER ? 'sms' : 'demo',
+    ...(process.env.SMS_PROVIDER ? {} : { devOtp: otp }),
+  };
+}
+
+async function verifyCustomerOtp({ phone, otp, challengeToken }) {
+  const digits = normalizeTenDigitPhone(phone);
+  const cleanOtp = String(otp || '').trim();
+  if (digits.length !== 10) {
+    throw new AppError(400, 'Enter a valid 10-digit mobile number.');
+  }
+  if (cleanOtp.length !== 4) {
+    throw new AppError(400, 'Enter the 4-digit OTP.');
+  }
+  if (!challengeToken) {
+    throw new AppError(400, 'OTP session expired. Please request a new OTP.');
+  }
+
+  let payload;
+  try {
+    payload = jwt.verify(challengeToken, JWT_SECRET);
+  } catch {
+    throw new AppError(400, 'OTP has expired. Please request a new OTP.');
+  }
+
+  if (payload.kind !== 'customer_otp' || payload.phoneDigits !== digits) {
+    throw new AppError(400, 'OTP does not match this mobile number.');
+  }
+
+  const matches = await bcrypt.compare(cleanOtp, payload.otpHash);
+  if (!matches) {
+    throw new AppError(400, 'Invalid OTP. Please check and try again.');
+  }
+
+  return {
+    verified: true,
+    phone: digits,
+    token: signCustomerToken(digits),
+  };
+}
+
+async function getCustomerBookings(phoneDigits) {
+  const { dateKey: todayKey, hour: currentHour } = getIstNow();
+  const [rows] = await pool.query('SELECT * FROM bookings ORDER BY booking_date DESC, created_at DESC, id DESC');
+  const mine = rows
+    .filter((r) => normalizeTenDigitPhone(r.phone) === phoneDigits)
+    .map((r) => sanitizeCustomerBooking(mapBooking(r), todayKey, currentHour));
+
+  return {
+    phone: phoneDigits,
+    bookings: mine,
+  };
+}
+
+async function cancelCustomerBooking(phoneDigits, bookingId) {
+  const { dateKey: todayKey, hour: currentHour } = getIstNow();
+  const conn = await pool.getConnection();
+
+  try {
+    await conn.beginTransaction();
+    const [rows] = await conn.query('SELECT * FROM bookings WHERE id = ? FOR UPDATE', [bookingId]);
+    if (!rows.length) {
+      await conn.rollback();
+      throw new AppError(404, 'Booking not found.');
+    }
+
+    const target = rows[0];
+    if (normalizeTenDigitPhone(target.phone) !== phoneDigits) {
+      await conn.rollback();
+      throw new AppError(403, 'You are not authorized to cancel this booking.');
+    }
+
+    if (target.status === 'Cancelled') {
+      await conn.rollback();
+      return { booking: sanitizeCustomerBooking(mapBooking(target), todayKey, currentHour) };
+    }
+
+    const parsed = parseTimeRangeHours(target.time_slot);
+    const startHour = parsed?.startHour ?? 5;
+    if (target.booking_date < todayKey || (target.booking_date === todayKey && startHour <= currentHour)) {
+      await conn.rollback();
+      throw new AppError(400, 'Past or ongoing slots cannot be cancelled online.');
+    }
+
+    await conn.query("UPDATE bookings SET status = 'Cancelled' WHERE id = ?", [target.id]);
+    await conn.query(
+      'INSERT INTO activities (id, title, detail, time_label, tone) VALUES (?, ?, ?, ?, ?)',
+      [
+        makeId('A'),
+        'Website booking cancelled',
+        `${target.customer_name} · ${target.id} (${target.booking_date})`,
+        'Just now',
+        'danger',
+      ],
+    );
+
+    const [[settingsRow]] = await conn.query(
+      'SELECT cancellation_alerts FROM court_settings WHERE id = 1',
+    );
+    if (settingsRow?.cancellation_alerts) {
+      await conn.query(
+        'INSERT INTO notifications (id, title, body, time_label, is_read, type, booking_id) VALUES (?, ?, ?, ?, 0, ?, ?)',
+        [
+          makeId('N'),
+          'Booking cancelled by customer',
+          `${target.id} (${target.customer_name} · ${target.booking_date}, ${target.time_slot}) was cancelled from website. Slot is now open.`,
+          'Just now',
+          'cancellation',
+          target.id,
+        ],
+      );
+    }
+
+    const [updatedRows] = await conn.query('SELECT * FROM bookings WHERE id = ?', [target.id]);
+    await conn.commit();
+    return {
+      booking: sanitizeCustomerBooking(mapBooking(updatedRows[0]), todayKey, currentHour),
+    };
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
+module.exports = {
+  getPublicInfo,
+  getPublicSlots,
+  createCustomerBooking,
+  requestCustomerOtp,
+  verifyCustomerOtp,
+  getCustomerBookings,
+  cancelCustomerBooking,
+};
