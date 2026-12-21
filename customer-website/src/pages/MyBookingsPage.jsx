@@ -2,33 +2,37 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
+  CalendarClock,
   CalendarDays,
   CheckCircle2,
   Clock,
+  Eye,
   KeyRound,
   LogOut,
   Phone,
   RefreshCw,
   ShieldCheck,
   Ticket,
+  X,
   XCircle,
 } from 'lucide-react';
-import { getCustomerSession, publicApi, setCustomerSession } from '../services/api';
-import { formatReadableDate } from '../utils/dates';
+import { useCourt } from '../context/CourtContext';
+import { publicApi } from '../services/api';
+import { addDaysToDateKey, formatReadableDate, getTodayDateKey } from '../utils/dates';
 
 const TABS = ['Upcoming', 'Completed', 'Cancelled'];
 
 export default function MyBookingsPage() {
-  const initialSession = useMemo(() => getCustomerSession(), []);
-  const [token, setToken] = useState(initialSession.token);
-  const [verifiedPhone, setVerifiedPhone] = useState(initialSession.phone);
+  const { customerSession, updateCustomerAuth, logoutCustomer } = useCourt();
+  const token = customerSession?.token || '';
+  const verifiedPhone = customerSession?.phone || '';
 
   // OTP Login state
-  const [phoneInput, setPhoneInput] = useState(initialSession.phone || '');
+  const [phoneInput, setPhoneInput] = useState(verifiedPhone || '');
   const [otpInput, setOtpInput] = useState('');
   const [challengeToken, setChallengeToken] = useState('');
   const [demoOtpHint, setDemoOtpHint] = useState('');
-  const [otpStep, setOtpStep] = useState('phone'); // 'phone' | 'otp'
+  const [otpStep, setOtpStep] = useState('phone');
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
 
@@ -37,32 +41,45 @@ export default function MyBookingsPage() {
   const [activeTab, setActiveTab] = useState('Upcoming');
   const [loadingBookings, setLoadingBookings] = useState(false);
   const [listError, setListError] = useState('');
-  const [cancelTarget, setCancelTarget] = useState(null);
-  const [cancellingId, setCancellingId] = useState('');
   const [actionBanner, setActionBanner] = useState('');
 
-  const fetchBookings = useCallback(async (activeToken) => {
-    if (!activeToken) return;
-    setLoadingBookings(true);
-    setListError('');
-    try {
-      const res = await publicApi.getMyBookings(activeToken);
-      setBookings(Array.isArray(res?.bookings) ? res.bookings : []);
-      if (res?.phone) setVerifiedPhone(res.phone);
-    } catch (err) {
-      if (err?.status === 401) {
-        setCustomerSession('', '');
-        setToken('');
-        setVerifiedPhone('');
-        setOtpStep('phone');
-        setAuthError(err.message || 'Verification session expired. Verify OTP again.');
-      } else {
-        setListError(err?.message || 'Unable to load your bookings right now.');
+  // Modals: View Details, Cancel, Reschedule
+  const [detailTarget, setDetailTarget] = useState(null);
+  const [cancelTarget, setCancelTarget] = useState(null);
+  const [cancellingId, setCancellingId] = useState('');
+
+  const todayKey = useMemo(() => getTodayDateKey(), []);
+  const maxDateKey = useMemo(() => addDaysToDateKey(todayKey, 60), [todayKey]);
+  const [rescheduleTarget, setRescheduleTarget] = useState(null);
+  const [reschedDate, setReschedDate] = useState(todayKey);
+  const [reschedSlots, setReschedSlots] = useState([]);
+  const [reschedLoading, setReschedLoading] = useState(false);
+  const [reschedTime, setReschedTime] = useState('');
+  const [reschedSubmitting, setReschedSubmitting] = useState(false);
+  const [reschedError, setReschedError] = useState('');
+
+  const fetchBookings = useCallback(
+    async (activeToken) => {
+      if (!activeToken) return;
+      setLoadingBookings(true);
+      setListError('');
+      try {
+        const res = await publicApi.getMyBookings(activeToken);
+        setBookings(Array.isArray(res?.bookings) ? res.bookings : []);
+      } catch (err) {
+        if (err?.status === 401) {
+          logoutCustomer();
+          setOtpStep('phone');
+          setAuthError(err.message || 'Verification session expired. Verify OTP again.');
+        } else {
+          setListError(err?.message || 'Unable to load your bookings right now.');
+        }
+      } finally {
+        setLoadingBookings(false);
       }
-    } finally {
-      setLoadingBookings(false);
-    }
-  }, []);
+    },
+    [logoutCustomer],
+  );
 
   useEffect(() => {
     if (token) {
@@ -106,9 +123,7 @@ export default function MyBookingsPage() {
     try {
       const res = await publicApi.verifyOtp(digits, cleanOtp, challengeToken);
       if (res?.token) {
-        setCustomerSession(res.token, res.phone || digits);
-        setToken(res.token);
-        setVerifiedPhone(res.phone || digits);
+        updateCustomerAuth(res.token, res.phone || digits, res.name || '');
         setOtpInput('');
         setDemoOtpHint('');
       }
@@ -120,9 +135,7 @@ export default function MyBookingsPage() {
   };
 
   const handleSwitchMobile = () => {
-    setCustomerSession('', '');
-    setToken('');
-    setVerifiedPhone('');
+    logoutCustomer();
     setBookings([]);
     setOtpStep('phone');
     setOtpInput('');
@@ -145,6 +158,57 @@ export default function MyBookingsPage() {
       setCancelTarget(null);
     } finally {
       setCancellingId('');
+    }
+  };
+
+  const loadRescheduleSlots = useCallback(async (dateVal) => {
+    setReschedLoading(true);
+    setReschedError('');
+    try {
+      const res = await publicApi.getSlots(dateVal);
+      setReschedSlots(Array.isArray(res?.slots) ? res.slots : []);
+    } catch (err) {
+      setReschedError(err?.message || 'Unable to load available slots.');
+    } finally {
+      setReschedLoading(false);
+    }
+  }, []);
+
+  const openRescheduleModal = (booking) => {
+    const startDate = booking.date >= todayKey ? booking.date : todayKey;
+    setRescheduleTarget(booking);
+    setReschedDate(startDate);
+    setReschedTime('');
+    setReschedError('');
+    loadRescheduleSlots(startDate);
+  };
+
+  const handleRescheduleDateChange = (nextDate) => {
+    if (!nextDate || nextDate < todayKey) return;
+    setReschedDate(nextDate);
+    setReschedTime('');
+    loadRescheduleSlots(nextDate);
+  };
+
+  const handleSubmitReschedule = async () => {
+    if (!rescheduleTarget || !reschedTime || !token) return;
+    setReschedSubmitting(true);
+    setReschedError('');
+    try {
+      await publicApi.rescheduleMyBooking(
+        rescheduleTarget.id,
+        { date: reschedDate, time: reschedTime },
+        token,
+      );
+      setActionBanner(
+        `Booking ${rescheduleTarget.id} rescheduled to ${formatReadableDate(reschedDate)}, ${reschedTime}.`,
+      );
+      setRescheduleTarget(null);
+      await fetchBookings(token);
+    } catch (err) {
+      setReschedError(err?.message || 'Unable to reschedule booking.');
+    } finally {
+      setReschedSubmitting(false);
     }
   };
 
@@ -171,17 +235,18 @@ export default function MyBookingsPage() {
             style={{ background: 'rgba(229,30,42,0.22)', color: '#FFD6D9', marginBottom: 12 }}
           >
             <Ticket size={14} />
-            Customer Portal
+            Customer Dashboard
           </span>
           <h1>My Court Bookings</h1>
           <p>
-            Securely view upcoming, completed, and cancelled bookings using mobile OTP verification.
+            Securely view upcoming, completed, and cancelled bookings, reschedule slots, or cancel
+            online with mobile OTP verification.
           </p>
         </div>
       </section>
 
       <section className="section-compact">
-        <div className="container" style={{ maxWidth: 880 }}>
+        <div className="container" style={{ maxWidth: 920 }}>
           {!token ? (
             <div className="card" style={{ maxWidth: 480, margin: '12px auto', padding: 28 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
@@ -313,11 +378,14 @@ export default function MyBookingsPage() {
                   gap: 12,
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                   <span className="pill-badge badge-success">
                     <ShieldCheck size={14} />
                     Verified: +91 {verifiedPhone}
                   </span>
+                  {customerSession?.name ? (
+                    <span className="pill-badge badge-navy">{customerSession.name}</span>
+                  ) : null}
                 </div>
                 <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                   <button
@@ -329,7 +397,11 @@ export default function MyBookingsPage() {
                     <RefreshCw size={15} className={loadingBookings ? 'spin' : ''} />
                     Refresh
                   </button>
-                  <button type="button" onClick={handleSwitchMobile} className="btn btn-outline btn-sm">
+                  <button
+                    type="button"
+                    onClick={handleSwitchMobile}
+                    className="btn btn-outline btn-sm"
+                  >
                     <LogOut size={15} />
                     Switch Mobile
                   </button>
@@ -369,9 +441,9 @@ export default function MyBookingsPage() {
 
               {/* Bookings List */}
               {loadingBookings ? (
-                <div className="card" style={{ padding: 36, textAlign: 'center' }}>
-                  <RefreshCw size={24} className="spin" style={{ color: 'var(--red)', margin: '0 auto 10px' }} />
-                  <p style={{ fontWeight: 700, color: 'var(--navy)' }}>Loading your bookings...</p>
+                <div className="card" style={{ padding: 24, display: 'grid', gap: 12 }}>
+                  <div className="skeleton-shimmer" style={{ height: 84 }} />
+                  <div className="skeleton-shimmer" style={{ height: 84 }} />
                 </div>
               ) : visibleBookings.length === 0 ? (
                 <div className="card" style={{ padding: 36, textAlign: 'center' }}>
@@ -401,8 +473,12 @@ export default function MyBookingsPage() {
                       }}
                     >
                       <div style={{ display: 'grid', gap: 6 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                          <strong style={{ color: 'var(--red)', fontSize: '1rem' }}>{booking.id}</strong>
+                        <div
+                          style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}
+                        >
+                          <strong style={{ color: 'var(--red)', fontSize: '1rem' }}>
+                            {booking.id}
+                          </strong>
                           <span
                             className={`pill-badge ${
                               booking.status === 'Cancelled'
@@ -419,16 +495,35 @@ export default function MyBookingsPage() {
                               booking.payment === 'Paid' ? 'badge-success' : 'badge-warning'
                             }`}
                           >
-                            Payment: {booking.payment === 'Paid' ? `Paid (${booking.method})` : 'Pending · Pay at Court'}
+                            Payment:{' '}
+                            {booking.payment === 'Paid'
+                              ? `Paid (${booking.method})`
+                              : 'Pending · Pay at Court'}
                           </span>
                         </div>
 
                         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: '0.92rem' }}>
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, color: 'var(--navy)' }}>
+                          <span
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              fontWeight: 700,
+                              color: 'var(--navy)',
+                            }}
+                          >
                             <CalendarDays size={15} style={{ color: 'var(--red)' }} />
                             {formatReadableDate(booking.date)}
                           </span>
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, color: 'var(--navy)' }}>
+                          <span
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              fontWeight: 700,
+                              color: 'var(--navy)',
+                            }}
+                          >
                             <Clock size={15} style={{ color: 'var(--red)' }} />
                             {booking.time}
                           </span>
@@ -439,17 +534,38 @@ export default function MyBookingsPage() {
                         </div>
                       </div>
 
-                      {booking.canCancel ? (
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                         <button
                           type="button"
-                          onClick={() => setCancelTarget(booking)}
-                          disabled={cancellingId === booking.id}
-                          className="btn btn-danger-soft btn-sm"
+                          onClick={() => setDetailTarget(booking)}
+                          className="btn btn-outline btn-sm"
                         >
-                          <XCircle size={16} />
-                          Cancel Booking
+                          <Eye size={15} />
+                          View Details
                         </button>
-                      ) : null}
+
+                        {booking.canCancel ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openRescheduleModal(booking)}
+                              className="btn btn-navy btn-sm"
+                            >
+                              <CalendarClock size={15} />
+                              Reschedule
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setCancelTarget(booking)}
+                              disabled={cancellingId === booking.id}
+                              className="btn btn-danger-soft btn-sm"
+                            >
+                              <XCircle size={15} />
+                              Cancel
+                            </button>
+                          </>
+                        ) : null}
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -458,6 +574,159 @@ export default function MyBookingsPage() {
           )}
         </div>
       </section>
+
+      {/* View Details Modal */}
+      {detailTarget ? (
+        <div
+          onClick={() => setDetailTarget(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(11, 20, 40, 0.62)',
+            zIndex: 200,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 20,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="card"
+            style={{ maxWidth: 460, width: '100%', padding: 26 }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+              <h3 style={{ fontSize: '1.25rem' }}>Booking {detailTarget.id}</h3>
+              <button
+                type="button"
+                onClick={() => setDetailTarget(null)}
+                className="btn btn-outline btn-sm"
+                style={{ padding: 6 }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div style={{ display: 'grid', gap: 10, fontSize: '0.92rem' }}>
+              <div><strong>Player:</strong> {detailTarget.customer} ({detailTarget.phone})</div>
+              <div><strong>Court:</strong> {detailTarget.court}</div>
+              <div><strong>Date:</strong> {formatReadableDate(detailTarget.date)}</div>
+              <div><strong>Time Slot:</strong> {detailTarget.time}</div>
+              <div><strong>Booking Status:</strong> {detailTarget.status}</div>
+              <div>
+                <strong>Payment:</strong> ₹{detailTarget.amount} ·{' '}
+                {detailTarget.payment === 'Paid'
+                  ? `Paid (${detailTarget.method})`
+                  : `Pending (${detailTarget.paymentLabel || 'Pay at Court'})`}
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Reschedule Modal */}
+      {rescheduleTarget ? (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(11, 20, 40, 0.62)',
+            zIndex: 210,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 20,
+          }}
+        >
+          <div className="card" style={{ maxWidth: 540, width: '100%', padding: 26, maxHeight: '88vh', overflowY: 'auto' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <h3 style={{ fontSize: '1.2rem' }}>Reschedule {rescheduleTarget.id}</h3>
+              <button
+                type="button"
+                onClick={() => setRescheduleTarget(null)}
+                className="btn btn-outline btn-sm"
+                style={{ padding: 6 }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <p style={{ fontSize: '0.86rem', color: 'var(--muted)', marginBottom: 14 }}>
+              Current slot: <strong>{formatReadableDate(rescheduleTarget.date)}</strong> · {rescheduleTarget.time}
+            </p>
+
+            <div className="form-group">
+              <label htmlFor="resched-date" className="form-label">Select New Date</label>
+              <input
+                id="resched-date"
+                type="date"
+                min={todayKey}
+                max={maxDateKey}
+                value={reschedDate}
+                onChange={(e) => handleRescheduleDateChange(e.target.value)}
+                className="form-input"
+              />
+            </div>
+
+            <div style={{ marginBottom: 16 }}>
+              <div className="form-label" style={{ marginBottom: 8 }}>Available 1-Hour Slots</div>
+              {reschedLoading ? (
+                <div className="skeleton-shimmer" style={{ height: 96 }} />
+              ) : (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(145px, 1fr))', gap: 8 }}>
+                  {reschedSlots
+                    .filter((s) => s.selectable)
+                    .map((s) => {
+                      const picked = reschedTime === s.time;
+                      return (
+                        <button
+                          key={s.time}
+                          type="button"
+                          onClick={() => setReschedTime(s.time)}
+                          className={`slot-card available ${picked ? 'selected' : ''}`}
+                          style={{ padding: '10px 12px' }}
+                        >
+                          <div style={{ fontSize: '0.84rem', fontWeight: 800, color: 'var(--navy)' }}>
+                            {s.time}
+                          </div>
+                        </button>
+                      );
+                    })}
+                </div>
+              )}
+              {!reschedLoading && reschedSlots.filter((s) => s.selectable).length === 0 ? (
+                <p style={{ color: 'var(--muted)', fontSize: '0.86rem' }}>
+                  No free slots left on this date. Pick another date.
+                </p>
+              ) : null}
+            </div>
+
+            {reschedError ? (
+              <div className="alert alert-error" style={{ marginBottom: 12 }}>
+                <AlertCircle size={17} />
+                <span>{reschedError}</span>
+              </div>
+            ) : null}
+
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                onClick={() => setRescheduleTarget(null)}
+                className="btn btn-outline btn-sm"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!reschedTime || reschedSubmitting}
+                onClick={handleSubmitReschedule}
+                className="btn btn-primary btn-sm"
+              >
+                {reschedSubmitting ? 'Updating...' : 'Confirm Reschedule'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {/* Cancel Confirmation Modal */}
       {cancelTarget ? (

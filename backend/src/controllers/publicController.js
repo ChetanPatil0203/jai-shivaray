@@ -26,6 +26,11 @@ exports.verifyCustomerOtp = asyncHandler(async (req, res) => {
   res.json(result);
 });
 
+exports.registerCustomerWithOtp = asyncHandler(async (req, res) => {
+  const result = await publicService.registerCustomerWithOtp(req.body || {});
+  res.status(201).json(result);
+});
+
 exports.getCustomerBookings = asyncHandler(async (req, res) => {
   const result = await publicService.getCustomerBookings(req.customer.phoneDigits);
   res.json(result);
@@ -33,5 +38,14 @@ exports.getCustomerBookings = asyncHandler(async (req, res) => {
 
 exports.cancelCustomerBooking = asyncHandler(async (req, res) => {
   const result = await publicService.cancelCustomerBooking(req.customer.phoneDigits, req.params.id);
+  res.json(result);
+});
+
+exports.rescheduleCustomerBooking = asyncHandler(async (req, res) => {
+  const result = await publicService.rescheduleCustomerBooking(
+    req.customer.phoneDigits,
+    req.params.id,
+    req.body || {},
+  );
   res.json(result);
 });

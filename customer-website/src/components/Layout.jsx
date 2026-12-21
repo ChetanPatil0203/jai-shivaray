@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
-import { CalendarCheck2, MapPin, Menu, Phone, Ticket, X } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { CalendarCheck2, LogIn, LogOut, MapPin, Menu, Phone, Ticket, UserRound, X } from 'lucide-react';
 import courtLogo from '../assets/court-logo.png';
 import { useCourt } from '../context/CourtContext';
 
@@ -14,7 +15,7 @@ const NAV_ITEMS = [
 ];
 
 export default function Layout({ children }) {
-  const { courtInfo } = useCourt();
+  const { courtInfo, customerSession, logoutCustomer } = useCourt();
   const [menuOpen, setMenuOpen] = useState(false);
   const location = useLocation();
 
@@ -22,6 +23,11 @@ export default function Layout({ children }) {
     setMenuOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [location.pathname]);
+
+  const isLoggedIn = Boolean(customerSession?.token);
+  const displayName =
+    customerSession?.name?.split(' ')[0] ||
+    (customerSession?.phone ? `+91 ${customerSession.phone.slice(-4)}` : 'Player');
 
   return (
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
@@ -49,10 +55,17 @@ export default function Layout({ children }) {
           </nav>
 
           <div className="nav-actions">
-            <Link to="/my-bookings" className="btn btn-outline btn-sm desktop-only">
-              <Ticket size={16} />
-              My Bookings
-            </Link>
+            {isLoggedIn ? (
+              <Link to="/my-bookings" className="btn btn-outline btn-sm desktop-only">
+                <UserRound size={15} />
+                {displayName}
+              </Link>
+            ) : (
+              <Link to="/login" className="btn btn-outline btn-sm desktop-only">
+                <LogIn size={15} />
+                Login
+              </Link>
+            )}
             <Link to="/book" className="btn btn-primary btn-sm">
               <CalendarCheck2 size={16} />
               Book Slot
@@ -68,21 +81,57 @@ export default function Layout({ children }) {
           </div>
         </div>
 
-        <div className={`mobile-drawer${menuOpen ? ' open' : ''}`}>
-          {NAV_ITEMS.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.to === '/'}
-              className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
+        <AnimatePresence>
+          {menuOpen ? (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.22 }}
+              className="mobile-drawer open"
+              style={{ overflow: 'hidden' }}
             >
-              {item.label}
-            </NavLink>
-          ))}
-        </div>
+              {NAV_ITEMS.map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end={item.to === '/'}
+                  className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
+                >
+                  {item.label}
+                </NavLink>
+              ))}
+              {isLoggedIn ? (
+                <button
+                  type="button"
+                  onClick={logoutCustomer}
+                  className="btn btn-outline btn-sm"
+                  style={{ marginTop: 6 }}
+                >
+                  <LogOut size={15} />
+                  Logout ({displayName})
+                </button>
+              ) : (
+                <Link to="/login" className="btn btn-navy btn-sm" style={{ marginTop: 6 }}>
+                  <LogIn size={15} />
+                  Customer Login (OTP)
+                </Link>
+              )}
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
       </header>
 
-      <main style={{ flex: 1 }}>{children}</main>
+      <main style={{ flex: 1 }}>
+        <motion.div
+          key={location.pathname}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.24 }}
+        >
+          {children}
+        </motion.div>
+      </main>
 
       <footer className="site-footer">
         <div className="container">
@@ -98,7 +147,7 @@ export default function Layout({ children }) {
                   <div style={{ color: '#FFFFFF', fontWeight: 800, fontSize: '1.05rem' }}>
                     {courtInfo.courtName}
                   </div>
-                  <div style={{ color: '#FF9F43', fontSize: '0.8rem', fontWeight: 700 }}>
+                  <div style={{ color: '#FF9F1C', fontSize: '0.8rem', fontWeight: 700 }}>
                     Play Hard. Stay Fit. Enjoy Badminton!
                   </div>
                 </div>
@@ -115,6 +164,7 @@ export default function Layout({ children }) {
                 <Link to="/">Home</Link>
                 <Link to="/book">Book a Slot</Link>
                 <Link to="/my-bookings">My Bookings</Link>
+                <Link to="/login">Customer Login</Link>
                 <Link to="/gallery">Gallery</Link>
                 <Link to="/about">About Us</Link>
               </div>
@@ -125,7 +175,7 @@ export default function Layout({ children }) {
               <div className="footer-links">
                 <Link to="/contact">Contact Us</Link>
                 <Link to="/privacy-policy">Privacy Policy</Link>
-                <Link to="/terms">Terms & Conditions</Link>
+                <Link to="/terms">Terms &amp; Conditions</Link>
                 <span style={{ color: 'rgba(255,255,255,0.68)' }}>
                   Timings: {courtInfo.openingTime} – {courtInfo.closingTime}
                 </span>
@@ -146,9 +196,16 @@ export default function Layout({ children }) {
                   href={`tel:${String(courtInfo.contactPhone || '').replace(/\s+/g, '')}`}
                   style={{ display: 'flex', gap: 8, alignItems: 'center', color: '#FFFFFF', fontWeight: 700 }}
                 >
-                  <Phone size={16} style={{ color: '#FF9F43' }} />
+                  <Phone size={16} style={{ color: '#FF9F1C' }} />
                   <span>{courtInfo.contactPhone}</span>
                 </a>
+                <Link
+                  to="/my-bookings"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#FF9F1C', fontWeight: 700 }}
+                >
+                  <Ticket size={15} />
+                  Manage My Bookings
+                </Link>
               </div>
             </div>
           </div>
@@ -159,7 +216,7 @@ export default function Layout({ children }) {
             </span>
             <div style={{ display: 'flex', gap: 18 }}>
               <Link to="/privacy-policy">Privacy Policy</Link>
-              <Link to="/terms">Terms & Conditions</Link>
+              <Link to="/terms">Terms &amp; Conditions</Link>
             </div>
           </div>
         </div>

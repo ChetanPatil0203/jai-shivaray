@@ -10,7 +10,9 @@ router.post('/bookings', publicController.createCustomerBooking);
 
 router.post('/my-bookings/request-otp', publicController.requestCustomerOtp);
 router.post('/my-bookings/verify-otp', publicController.verifyCustomerOtp);
+router.post('/my-bookings/register', publicController.registerCustomerWithOtp);
 router.get('/my-bookings', requireCustomerAuth, publicController.getCustomerBookings);
 router.patch('/my-bookings/:id/cancel', requireCustomerAuth, publicController.cancelCustomerBooking);
+router.patch('/my-bookings/:id/reschedule', requireCustomerAuth, publicController.rescheduleCustomerBooking);
 
 module.exports = router;

@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { publicApi } from '../services/api';
+import { getCustomerSession, publicApi, setCustomerSession } from '../services/api';
 
 const DEFAULT_COURT_INFO = {
   courtName: 'Jai Shivaray Kelivanam Badminton Court',
@@ -23,6 +23,7 @@ export function CourtProvider({ children }) {
   const [infoLoaded, setInfoLoaded] = useState(false);
   const [selectedSlot, setSelectedSlot] = useState(null);
   const [lastConfirmedBooking, setLastConfirmedBooking] = useState(null);
+  const [customerSession, setCustomerSessionState] = useState(() => getCustomerSession());
 
   const refreshCourtInfo = useCallback(async () => {
     try {
@@ -31,7 +32,7 @@ export function CourtProvider({ children }) {
         setCourtInfo((prev) => ({ ...prev, ...data }));
       }
     } catch {
-      // keep safe court rule defaults if server is waking up
+      // keep safe court rule defaults if backend is waking up
     } finally {
       setInfoLoaded(true);
     }
@@ -40,6 +41,18 @@ export function CourtProvider({ children }) {
   useEffect(() => {
     refreshCourtInfo();
   }, [refreshCourtInfo]);
+
+  const updateCustomerAuth = useCallback((token, phone, name = '', email = '') => {
+    setCustomerSession(token, phone, name, email);
+    setCustomerSessionState(
+      token ? { token, phone, name, email } : { token: '', phone: '', name: '', email: '' },
+    );
+  }, []);
+
+  const logoutCustomer = useCallback(() => {
+    setCustomerSession('', '', '', '');
+    setCustomerSessionState({ token: '', phone: '', name: '', email: '' });
+  }, []);
 
   const value = useMemo(
     () => ({
@@ -50,8 +63,20 @@ export function CourtProvider({ children }) {
       setSelectedSlot,
       lastConfirmedBooking,
       setLastConfirmedBooking,
+      customerSession,
+      updateCustomerAuth,
+      logoutCustomer,
     }),
-    [courtInfo, infoLoaded, refreshCourtInfo, selectedSlot, lastConfirmedBooking],
+    [
+      courtInfo,
+      infoLoaded,
+      refreshCourtInfo,
+      selectedSlot,
+      lastConfirmedBooking,
+      customerSession,
+      updateCustomerAuth,
+      logoutCustomer,
+    ],
   );
 
   return <CourtContext.Provider value={value}>{children}</CourtContext.Provider>;

@@ -370,10 +370,60 @@ async function verifyCustomerOtp({ phone, otp, challengeToken }) {
     throw new AppError(400, 'Invalid OTP. Please check and try again.');
   }
 
+  const [custRows] = await pool.query('SELECT name, phone FROM customers');
+  const existingCust = custRows.find((c) => normalizeTenDigitPhone(c.phone) === digits);
+
   return {
     verified: true,
     phone: digits,
+    name: existingCust?.name || '',
     token: signCustomerToken(digits),
+  };
+}
+
+async function registerCustomerWithOtp({ name, phone, otp, challengeToken }) {
+  const cleanName = String(name || '').trim();
+  if (cleanName.length < 2) {
+    throw new AppError(400, 'Please enter your full name (minimum 2 characters).');
+  }
+  const verified = await verifyCustomerOtp({ phone, otp, challengeToken });
+  const digits = verified.phone;
+  const { dateKey: todayKey } = getIstNow();
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [allCustomers] = await conn.query('SELECT * FROM customers FOR UPDATE');
+    const existing = allCustomers.find((c) => normalizeTenDigitPhone(c.phone) === digits);
+
+    if (!existing) {
+      let maxCust = 208;
+      for (const c of allCustomers) {
+        const n = Number(String(c.id).replace(/\D/g, ''));
+        if (!Number.isNaN(n) && n > maxCust) maxCust = n;
+      }
+      const customerId = `C-${maxCust + 1}`;
+      await conn.query(
+        `INSERT INTO customers (id, name, phone, bookings_count, total_spent, last_visit, favorite_slot, tier)
+         VALUES (?, ?, ?, 0, 0, ?, '6:00 – 7:00 PM', 'New')`,
+        [customerId, cleanName, digits, todayKey],
+      );
+    } else {
+      await conn.query('UPDATE customers SET name = ? WHERE id = ?', [cleanName, existing.id]);
+    }
+    await conn.commit();
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+
+  return {
+    registered: true,
+    phone: digits,
+    name: cleanName,
+    token: verified.token,
   };
 }
 
@@ -462,12 +512,129 @@ async function cancelCustomerBooking(phoneDigits, bookingId) {
   }
 }
 
+async function rescheduleCustomerBooking(phoneDigits, bookingId, { date, time } = {}) {
+  const { dateKey: todayKey, hour: currentHour } = getIstNow();
+  const nextDateKey = normalizeDateParam(date, '');
+  if (!nextDateKey) {
+    throw new AppError(400, 'Please select a valid new booking date.');
+  }
+  if (nextDateKey < todayKey) {
+    throw new AppError(400, 'Past dates cannot be selected for rescheduling.');
+  }
+  if (diffDays(todayKey, nextDateKey) > 60) {
+    throw new AppError(400, 'Bookings can only be rescheduled up to 60 days ahead.');
+  }
+
+  const matchedSlot = BASE_TIME_SLOTS.find((s) => s.time === String(time || '').trim());
+  if (!matchedSlot) {
+    throw new AppError(400, 'Please select a valid 1-hour time slot.');
+  }
+  if (nextDateKey === todayKey && matchedSlot.hour <= currentHour) {
+    throw new AppError(400, 'Selected time slot has already passed for today.');
+  }
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [rows] = await conn.query('SELECT * FROM bookings WHERE id = ? FOR UPDATE', [bookingId]);
+    if (!rows.length) {
+      await conn.rollback();
+      throw new AppError(404, 'Booking not found.');
+    }
+
+    const target = rows[0];
+    if (normalizeTenDigitPhone(target.phone) !== phoneDigits) {
+      await conn.rollback();
+      throw new AppError(403, 'You are not authorized to reschedule this booking.');
+    }
+    if (target.status === 'Cancelled') {
+      await conn.rollback();
+      throw new AppError(400, 'Cancelled bookings cannot be rescheduled.');
+    }
+
+    const oldParsed = parseTimeRangeHours(target.time_slot);
+    const oldStartHour = oldParsed?.startHour ?? 5;
+    if (
+      target.booking_date < todayKey ||
+      (target.booking_date === todayKey && oldStartHour <= currentHour)
+    ) {
+      await conn.rollback();
+      throw new AppError(400, 'Past or ongoing bookings cannot be rescheduled.');
+    }
+
+    const [activeRows] = await conn.query(
+      "SELECT id, time_slot FROM bookings WHERE booking_date = ? AND status <> 'Cancelled' AND id <> ? FOR UPDATE",
+      [nextDateKey, target.id],
+    );
+    if (activeRows.some((b) => doTimeSlotsOverlap(b.time_slot, matchedSlot.time))) {
+      await conn.rollback();
+      throw new AppError(409, 'Selected new slot is already booked. Please choose another time.');
+    }
+
+    const [blockedRows] = await conn.query(
+      'SELECT id FROM blocked_slots WHERE slot_date = ? AND time_slot = ? FOR UPDATE',
+      [nextDateKey, matchedSlot.time],
+    );
+    if (blockedRows.length > 0) {
+      await conn.rollback();
+      throw new AppError(409, 'Selected new slot is blocked by court management.');
+    }
+
+    await conn.query('UPDATE bookings SET booking_date = ?, time_slot = ? WHERE id = ?', [
+      nextDateKey,
+      matchedSlot.time,
+      target.id,
+    ]);
+
+    await conn.query(
+      'INSERT INTO activities (id, title, detail, time_label, tone) VALUES (?, ?, ?, ?, ?)',
+      [
+        makeId('A'),
+        'Website booking rescheduled',
+        `${target.customer_name} · ${target.id} moved to ${nextDateKey}, ${matchedSlot.time}`,
+        'Just now',
+        'primary',
+      ],
+    );
+
+    const [[settingsRow]] = await conn.query(
+      'SELECT booking_alerts FROM court_settings WHERE id = 1',
+    );
+    if (settingsRow?.booking_alerts) {
+      await conn.query(
+        'INSERT INTO notifications (id, title, body, time_label, is_read, type, booking_id) VALUES (?, ?, ?, ?, 0, ?, ?)',
+        [
+          makeId('N'),
+          'Booking rescheduled by customer',
+          `${target.id} (${target.customer_name}) rescheduled from ${target.booking_date} ${target.time_slot} to ${nextDateKey} ${matchedSlot.time}.`,
+          'Just now',
+          'booking',
+          target.id,
+        ],
+      );
+    }
+
+    const [updatedRows] = await conn.query('SELECT * FROM bookings WHERE id = ?', [target.id]);
+    await conn.commit();
+    return {
+      booking: sanitizeCustomerBooking(mapBooking(updatedRows[0]), todayKey, currentHour),
+    };
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
 module.exports = {
   getPublicInfo,
   getPublicSlots,
   createCustomerBooking,
   requestCustomerOtp,
   verifyCustomerOtp,
+  registerCustomerWithOtp,
   getCustomerBookings,
   cancelCustomerBooking,
+  rescheduleCustomerBooking,
 };

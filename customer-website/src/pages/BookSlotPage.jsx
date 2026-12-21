@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { motion } from 'framer-motion';
 import {
   AlertCircle,
   ArrowRight,
@@ -7,14 +8,19 @@ import {
   CheckCircle2,
   Clock,
   Lock,
-  RefreshCw,
-  Sunrise,
-  Sun,
   Moon,
+  RefreshCw,
+  Sun,
+  Sunrise,
 } from 'lucide-react';
 import { useCourt } from '../context/CourtContext';
 import { publicApi } from '../services/api';
-import { addDaysToDateKey, formatReadableDate, formatShortChip, getTodayDateKey } from '../utils/dates';
+import {
+  addDaysToDateKey,
+  formatReadableDate,
+  formatShortChip,
+  getTodayDateKey,
+} from '../utils/dates';
 
 const PERIOD_META = [
   { key: 'Morning', label: 'Morning Sessions (5:00 AM – 12:00 PM)', icon: Sunrise },
@@ -43,32 +49,29 @@ export default function BookSlotPage() {
     selectedSlot?.date === selectedDate ? selectedSlot?.time : '',
   );
 
-  const loadAvailability = useCallback(
-    async (dateKey, { silent = false } = {}) => {
-      if (!silent) setLoading(true);
-      setError('');
-      try {
-        const res = await publicApi.getSlots(dateKey);
-        const list = Array.isArray(res?.slots) ? res.slots : [];
-        setSlots(list);
-        if (res?.pricePerHour) setPricePerHour(Number(res.pricePerHour));
-        setLastUpdated(
-          new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
-        );
-        setPickedTime((currentPicked) => {
-          const match = list.find((s) => s.time === currentPicked);
-          return match && match.selectable ? currentPicked : '';
-        });
-      } catch (err) {
-        setError(
-          err?.message || 'Unable to load live court availability. Please refresh and try again.',
-        );
-      } finally {
-        setLoading(false);
-      }
-    },
-    [],
-  );
+  const loadAvailability = useCallback(async (dateKey, { silent = false } = {}) => {
+    if (!silent) setLoading(true);
+    setError('');
+    try {
+      const res = await publicApi.getSlots(dateKey);
+      const list = Array.isArray(res?.slots) ? res.slots : [];
+      setSlots(list);
+      if (res?.pricePerHour) setPricePerHour(Number(res.pricePerHour));
+      setLastUpdated(
+        new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+      );
+      setPickedTime((currentPicked) => {
+        const match = list.find((s) => s.time === currentPicked);
+        return match && match.selectable ? currentPicked : '';
+      });
+    } catch (err) {
+      setError(
+        err?.message || 'Unable to load live court availability. Please refresh and try again.',
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     loadAvailability(selectedDate);
@@ -145,7 +148,10 @@ export default function BookSlotPage() {
               <div>
                 <h2 style={{ fontSize: '1.2rem' }}>1. Choose Booking Date</h2>
                 <p style={{ fontSize: '0.88rem', color: 'var(--muted)', marginTop: 2 }}>
-                  Selected: <strong style={{ color: 'var(--navy)' }}>{formatReadableDate(selectedDate)}</strong>
+                  Selected:{' '}
+                  <strong style={{ color: 'var(--navy)' }}>
+                    {formatReadableDate(selectedDate)}
+                  </strong>
                 </p>
               </div>
 
@@ -183,7 +189,8 @@ export default function BookSlotPage() {
                 const { dayLabel, dateLabel } = formatShortChip(dKey);
                 const active = selectedDate === dKey;
                 return (
-                  <button
+                  <motion.button
+                    whileTap={{ scale: 0.96 }}
                     key={dKey}
                     type="button"
                     onClick={() => handleDateChange(dKey)}
@@ -191,7 +198,7 @@ export default function BookSlotPage() {
                   >
                     <div className="date-chip-day">{dayLabel}</div>
                     <div className="date-chip-date">{dateLabel}</div>
-                  </button>
+                  </motion.button>
                 );
               })}
             </div>
@@ -213,8 +220,8 @@ export default function BookSlotPage() {
               <span className="pill-badge badge-warning">Blocked ({counts.blocked})</span>
             </div>
             <div style={{ fontSize: '0.84rem', color: 'var(--muted)', fontWeight: 600 }}>
-              Fee: <strong style={{ color: 'var(--navy)' }}>₹{pricePerHour}/hour</strong> · Pay at Court
-              {lastUpdated ? ` · Updated ${lastUpdated}` : ''}
+              Fee: <strong style={{ color: 'var(--navy)' }}>₹{pricePerHour}/hour</strong> · Pay at
+              Court{lastUpdated ? ` · Updated ${lastUpdated}` : ''}
             </div>
           </div>
 
@@ -232,17 +239,29 @@ export default function BookSlotPage() {
             </div>
           ) : null}
 
-          {/* Slots Container */}
+          {/* Slots Container / Loading Skeleton */}
           {loading ? (
-            <div className="card" style={{ padding: 42, textAlign: 'center' }}>
-              <RefreshCw size={28} className="spin" style={{ color: 'var(--red)', margin: '0 auto 12px' }} />
-              <h3 style={{ fontSize: '1.15rem' }}>Checking Live Court Availability...</h3>
-              <p style={{ color: 'var(--muted)', marginTop: 6, fontSize: '0.9rem' }}>
-                Connecting to Jai Shivaray booking server (first load may take a few seconds if idle).
-              </p>
+            <div className="card" style={{ padding: 24 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
+                <RefreshCw size={18} className="spin" style={{ color: 'var(--red)' }} />
+                <strong style={{ color: 'var(--navy)' }}>
+                  Loading live availability for {formatReadableDate(selectedDate)}...
+                </strong>
+              </div>
+              <div className="slots-grid">
+                {Array.from({ length: 12 }).map((_, idx) => (
+                  <div key={idx} className="skeleton-shimmer" style={{ height: 72 }} />
+                ))}
+              </div>
             </div>
           ) : (
-            <div style={{ display: 'grid', gap: 22 }}>
+            <motion.div
+              key={selectedDate}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.25 }}
+              style={{ display: 'grid', gap: 22 }}
+            >
               {PERIOD_META.map(({ key, label, icon: Icon }) => {
                 const groupSlots = slots.filter((s) => s.period === key);
                 if (!groupSlots.length) return null;
@@ -292,7 +311,9 @@ export default function BookSlotPage() {
                         }
 
                         return (
-                          <button
+                          <motion.button
+                            whileHover={slot.selectable ? { y: -2 } : undefined}
+                            whileTap={slot.selectable ? { scale: 0.97 } : undefined}
                             key={slot.time}
                             type="button"
                             disabled={!slot.selectable}
@@ -301,7 +322,14 @@ export default function BookSlotPage() {
                           >
                             <div className="slot-time">{slot.time}</div>
                             <div className="slot-meta-row">
-                              <span style={{ color: statusColor, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                              <span
+                                style={{
+                                  color: statusColor,
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 4,
+                                }}
+                              >
                                 {slot.status === 'Blocked' ? <Lock size={12} /> : null}
                                 {isSelected ? <CheckCircle2 size={12} /> : null}
                                 {statusText}
@@ -310,14 +338,14 @@ export default function BookSlotPage() {
                                 {slot.selectable ? `₹${pricePerHour}` : '—'}
                               </span>
                             </div>
-                          </button>
+                          </motion.button>
                         );
                       })}
                     </div>
                   </div>
                 );
               })}
-            </div>
+            </motion.div>
           )}
 
           {/* Bottom Summary Bar */}
@@ -343,7 +371,15 @@ export default function BookSlotPage() {
                 SELECTED BOOKING SLOT
               </div>
               {pickedTime ? (
-                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginTop: 4 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    gap: 10,
+                    marginTop: 4,
+                  }}
+                >
                   <span style={{ fontWeight: 800, color: 'var(--navy)', fontSize: '1.05rem' }}>
                     {formatReadableDate(selectedDate)}
                   </span>

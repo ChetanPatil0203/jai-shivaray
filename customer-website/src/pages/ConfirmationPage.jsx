@@ -1,8 +1,8 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
+import { motion } from 'framer-motion';
 import {
   CalendarDays,
-  CheckCircle2,
   Clock,
   MapPin,
   MessageCircle,
@@ -53,21 +53,30 @@ export default function ConfirmationPage() {
 
   return (
     <section className="section">
-      <div className="container" style={{ maxWidth: 720 }}>
-        <div className="card animate-fade-up" style={{ overflow: 'hidden' }}>
-          {/* Success Banner */}
+      <div className="container" style={{ maxWidth: 740 }}>
+        <motion.div
+          initial={{ opacity: 0, y: 16 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.4 }}
+          className="card"
+          style={{ overflow: 'hidden' }}
+        >
+          {/* Animated Success Banner */}
           <div
             style={{
-              background: 'linear-gradient(125deg, #14213D 0%, #0F2F3C 100%)',
+              background: 'linear-gradient(125deg, #101D3A 0%, #0F2F3C 100%)',
               color: '#FFFFFF',
-              padding: '34px 28px',
+              padding: '36px 28px',
               textAlign: 'center',
             }}
           >
-            <div
+            <motion.div
+              initial={{ scale: 0.5, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ type: 'spring', stiffness: 260, damping: 18 }}
               style={{
-                width: 74,
-                height: 74,
+                width: 82,
+                height: 82,
                 borderRadius: '50%',
                 background: 'rgba(22, 163, 74, 0.2)',
                 border: '2px solid #22C55E',
@@ -77,8 +86,20 @@ export default function ConfirmationPage() {
                 margin: '0 auto 16px',
               }}
             >
-              <CheckCircle2 size={40} color="#4ADE80" />
-            </div>
+              <svg width="42" height="42" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <motion.path
+                  d="M5 13l4 4L19 7"
+                  stroke="#4ADE80"
+                  strokeWidth="2.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  initial={{ pathLength: 0 }}
+                  animate={{ pathLength: 1 }}
+                  transition={{ duration: 0.55, delay: 0.2 }}
+                />
+              </svg>
+            </motion.div>
+
             <span
               className="pill-badge"
               style={{ background: 'rgba(34, 197, 94, 0.2)', color: '#86EFAC', marginBottom: 10 }}
@@ -156,7 +177,7 @@ export default function ConfirmationPage() {
                 </div>
                 <div>
                   <div style={{ fontSize: '0.76rem', color: 'var(--muted)' }}>
-                    Amount · Pay at Court
+                    Amount · Pay at Court ({booking.method || 'Cash'})
                   </div>
                   <div style={{ fontWeight: 800, color: 'var(--navy)' }}>
                     ₹{booking.amount} ·{' '}
@@ -208,7 +229,7 @@ export default function ConfirmationPage() {
               </Link>
             </div>
           </div>
-        </div>
+        </motion.div>
       </div>
     </section>
   );

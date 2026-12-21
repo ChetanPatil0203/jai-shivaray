@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Camera, CalendarCheck2, X } from 'lucide-react';
 import { GALLERY_ITEMS } from '../data/courtData';
 
-const CATEGORIES = ['All', 'Indoor Court', 'Playing Area', 'Action Shots'];
+const CATEGORIES = ['All', 'Indoor Court', 'Playing Area', 'Action Shots', 'Court Facilities'];
 
 export default function GalleryPage() {
   const [category, setCategory] = useState('All');

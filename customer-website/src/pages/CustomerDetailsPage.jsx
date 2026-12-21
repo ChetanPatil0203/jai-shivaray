@@ -12,12 +12,19 @@ import {
   UserRound,
 } from 'lucide-react';
 import { useCourt } from '../context/CourtContext';
-import { publicApi, setCustomerSession } from '../services/api';
+import { publicApi } from '../services/api';
 import { formatReadableDate } from '../utils/dates';
 
 export default function CustomerDetailsPage() {
   const navigate = useNavigate();
-  const { courtInfo, selectedSlot, setSelectedSlot, setLastConfirmedBooking } = useCourt();
+  const {
+    courtInfo,
+    selectedSlot,
+    setSelectedSlot,
+    setLastConfirmedBooking,
+    customerSession,
+    updateCustomerAuth,
+  } = useCourt();
 
   const [slotInfo, setSlotInfo] = useState(() => {
     if (selectedSlot?.date && selectedSlot?.time) return selectedSlot;
@@ -35,9 +42,9 @@ export default function CustomerDetailsPage() {
     }
   }, [selectedSlot]);
 
-  const [fullName, setFullName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [email, setEmail] = useState('');
+  const [fullName, setFullName] = useState(customerSession?.name || '');
+  const [phone, setPhone] = useState(customerSession?.phone || '');
+  const [email, setEmail] = useState(customerSession?.email || '');
   const [paymentMethod, setPaymentMethod] = useState('Cash');
   const [agreed, setAgreed] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -99,7 +106,7 @@ export default function CustomerDetailsPage() {
       });
 
       if (res?.customerToken) {
-        setCustomerSession(res.customerToken, digits);
+        updateCustomerAuth(res.customerToken, digits, cleanName, cleanEmail);
       }
       if (res?.booking) {
         setLastConfirmedBooking(res.booking);
@@ -141,7 +148,10 @@ export default function CustomerDetailsPage() {
             Change Date or Slot
           </Link>
           <h1>Player Details &amp; Confirmation</h1>
-          <p>Enter your details to lock your badminton court slot instantly. Pay directly at the court.</p>
+          <p>
+            Enter your details to lock your badminton court slot instantly. Pay directly at the
+            court.
+          </p>
         </div>
       </section>
 
@@ -164,7 +174,7 @@ export default function CustomerDetailsPage() {
               <div>
                 <h2 style={{ fontSize: '1.25rem' }}>Customer Information</h2>
                 <p style={{ fontSize: '0.84rem', color: 'var(--muted)' }}>
-                  Used only for your booking confirmation and My Bookings OTP lookup.
+                  Used only for booking confirmation and My Bookings OTP lookup.
                 </p>
               </div>
             </div>
@@ -236,7 +246,15 @@ export default function CustomerDetailsPage() {
                     background: paymentMethod === 'Cash' ? 'var(--light-red)' : 'var(--white)',
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 800, color: 'var(--navy)' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      fontWeight: 800,
+                      color: 'var(--navy)',
+                    }}
+                  >
                     <Banknote size={17} style={{ color: 'var(--success)' }} />
                     Cash at Court
                   </div>
@@ -250,11 +268,21 @@ export default function CustomerDetailsPage() {
                   onClick={() => setPaymentMethod('Online / QR')}
                   className="slot-card"
                   style={{
-                    borderColor: paymentMethod === 'Online / QR' ? 'var(--red)' : 'var(--border)',
-                    background: paymentMethod === 'Online / QR' ? 'var(--light-red)' : 'var(--white)',
+                    borderColor:
+                      paymentMethod === 'Online / QR' ? 'var(--red)' : 'var(--border)',
+                    background:
+                      paymentMethod === 'Online / QR' ? 'var(--light-red)' : 'var(--white)',
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 800, color: 'var(--navy)' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      fontWeight: 800,
+                      color: 'var(--navy)',
+                    }}
+                  >
                     <QrCode size={17} style={{ color: 'var(--red)' }} />
                     Online QR at Court
                   </div>
@@ -300,7 +328,8 @@ export default function CustomerDetailsPage() {
                 <AlertCircle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
                 <div>
                   <div>{error}</div>
-                  {error.toLowerCase().includes('booked') || error.toLowerCase().includes('blocked') ? (
+                  {error.toLowerCase().includes('booked') ||
+                  error.toLowerCase().includes('blocked') ? (
                     <Link
                       to="/book"
                       style={{ display: 'inline-block', marginTop: 6, textDecoration: 'underline' }}

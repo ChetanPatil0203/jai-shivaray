@@ -43,9 +43,9 @@ export const GALLERY_ITEMS = [
   },
   {
     id: 'gal-5',
-    title: 'Evening Stadium Lighting',
-    category: 'Indoor Court',
-    description: 'Uniform tournament-grade illumination for early morning and late night sessions (5 AM – 11 PM).',
+    title: 'Evening Stadium Lighting & Facilities',
+    category: 'Court Facilities',
+    description: 'Uniform tournament-grade illumination, shuttlecock & gear space for 5 AM – 11 PM sessions.',
     src: stadiumSpotlightImg,
   },
 ];
