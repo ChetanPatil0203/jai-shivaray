@@ -79,10 +79,11 @@ async function request(path, { method = 'GET', body, token, timeoutMs = 45000 } 
 export const publicApi = {
   getInfo: () => request('/public/info'),
   getSlots: (date) => request(`/public/slots?date=${encodeURIComponent(date)}`),
-  createBooking: (payload) =>
+  createBooking: (payload, token) =>
     request('/public/bookings', {
       method: 'POST',
       body: payload,
+      token,
     }),
   requestOtp: (phone) =>
     request('/public/my-bookings/request-otp', {

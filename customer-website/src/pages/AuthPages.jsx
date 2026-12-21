@@ -1,12 +1,11 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
   AlertCircle,
   ArrowRight,
   CheckCircle2,
   KeyRound,
-  Mail,
   Phone,
   ShieldCheck,
   Sparkles,
@@ -113,7 +112,10 @@ function AuthSideIllustration({ title, subtitle }) {
 
 export function CustomerLoginPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { updateCustomerAuth } = useCourt();
+  const redirectTarget = location.state?.from || '/book';
+  const fromBookingFlow = location.state?.reason === 'booking_required';
 
   const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
@@ -160,7 +162,7 @@ export function CustomerLoginPage() {
       const res = await publicApi.verifyOtp(digits, cleanOtp, challengeToken);
       if (res?.token) {
         updateCustomerAuth(res.token, res.phone || digits, res.name || '');
-        navigate('/book');
+        navigate(redirectTarget, { replace: true });
       }
     } catch (err) {
       setError(err?.message || 'Invalid OTP. Please check and try again.');
@@ -189,9 +191,18 @@ export function CustomerLoginPage() {
               Customer Login
             </span>
             <h1 style={{ fontSize: '1.85rem', fontWeight: 900 }}>Welcome Back!</h1>
-            <p style={{ color: 'var(--muted)', marginTop: 6, marginBottom: 22 }}>
+            <p style={{ color: 'var(--muted)', marginTop: 6, marginBottom: 18 }}>
               Login to book your badminton slot with mobile OTP verification.
             </p>
+
+            {fromBookingFlow ? (
+              <div className="alert alert-info" style={{ marginBottom: 18 }}>
+                <ShieldCheck size={18} style={{ flexShrink: 0 }} />
+                <span>
+                  Please verify your mobile number with OTP to confirm your selected court slot.
+                </span>
+              </div>
+            ) : null}
 
             {step === 'phone' ? (
               <form onSubmit={handleSendOtp}>
@@ -314,6 +325,7 @@ export function CustomerLoginPage() {
               </Link>
               <Link
                 to="/register"
+                state={location.state}
                 style={{
                   color: 'var(--red)',
                   fontWeight: 800,
@@ -335,7 +347,9 @@ export function CustomerLoginPage() {
 
 export function CustomerRegisterPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { updateCustomerAuth } = useCourt();
+  const redirectTarget = location.state?.from || '/book';
 
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
@@ -405,7 +419,7 @@ export function CustomerRegisterPage() {
       });
       if (res?.token) {
         updateCustomerAuth(res.token, res.phone || digits, res.name || fullName.trim(), email.trim());
-        navigate('/book');
+        navigate(redirectTarget, { replace: true });
       }
     } catch (err) {
       setError(err?.message || 'Verification failed. Please check the OTP.');
@@ -620,7 +634,7 @@ export function CustomerRegisterPage() {
               }}
             >
               Already have an account?{' '}
-              <Link to="/login" style={{ color: 'var(--red)', fontWeight: 800 }}>
+              <Link to="/login" state={location.state} style={{ color: 'var(--red)', fontWeight: 800 }}>
                 Login with Mobile OTP
               </Link>
             </div>

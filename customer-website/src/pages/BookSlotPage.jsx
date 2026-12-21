@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Clock,
   Lock,
+  LogIn,
   Moon,
   RefreshCw,
   Sun,
@@ -30,7 +31,8 @@ const PERIOD_META = [
 
 export default function BookSlotPage() {
   const navigate = useNavigate();
-  const { courtInfo, selectedSlot, setSelectedSlot } = useCourt();
+  const { courtInfo, selectedSlot, setSelectedSlot, customerSession } = useCourt();
+  const isLoggedIn = Boolean(customerSession?.token);
 
   const todayKey = useMemo(() => getTodayDateKey(), []);
   const maxDateKey = useMemo(() => addDaysToDateKey(todayKey, 60), [todayKey]);
@@ -108,6 +110,12 @@ export default function BookSlotPage() {
       sessionStorage.setItem('jsk_selected_slot', JSON.stringify(payload));
     } catch {
       // ignore storage errors
+    }
+    if (!isLoggedIn) {
+      navigate('/login', {
+        state: { from: '/checkout', reason: 'booking_required' },
+      });
+      return;
     }
     navigate('/checkout');
   };
@@ -402,10 +410,28 @@ export default function BookSlotPage() {
               onClick={handleContinue}
               className="btn btn-primary btn-lg"
             >
-              Continue to Details
-              <ArrowRight size={18} />
+              {isLoggedIn ? (
+                <>
+                  Continue to Details
+                  <ArrowRight size={18} />
+                </>
+              ) : (
+                <>
+                  <LogIn size={18} />
+                  Login to Book Slot
+                </>
+              )}
             </button>
           </div>
+          {!isLoggedIn ? (
+            <div className="alert alert-info">
+              <Lock size={17} style={{ flexShrink: 0 }} />
+              <span>
+                Customer login (Mobile Number + OTP) is required before confirming any court
+                booking. Select your preferred slot above and sign in to lock it.
+              </span>
+            </div>
+          ) : null}
         </div>
       </section>
     </div>

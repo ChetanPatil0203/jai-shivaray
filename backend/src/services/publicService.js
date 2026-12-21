@@ -172,19 +172,30 @@ async function getPublicSlots(dateInput) {
   };
 }
 
-async function createCustomerBooking({ customer, phone, email, date, time, paymentMethod = 'Cash' }) {
+async function createCustomerBooking({
+  customer,
+  phone,
+  authenticatedPhone,
+  email,
+  date,
+  time,
+  paymentMethod = 'Cash',
+}) {
   const cleanName = String(customer || '').trim();
   const cleanEmail = String(email || '').trim();
-  const digits = normalizeTenDigitPhone(phone);
+  const verifiedDigits = normalizeTenDigitPhone(authenticatedPhone || '');
+  if (verifiedDigits.length !== 10) {
+    throw new AppError(401, 'Please login with your mobile number before booking a slot.');
+  }
+
+  const requestedDigits = normalizeTenDigitPhone(phone || verifiedDigits);
+  if (requestedDigits && requestedDigits !== verifiedDigits) {
+    throw new AppError(403, 'Booking mobile number must match your logged-in mobile number.');
+  }
+  const digits = verifiedDigits;
 
   if (cleanName.length < 2) {
     throw new AppError(400, 'Please enter your full name (minimum 2 characters).');
-  }
-  if (!/^[6-9]\d{9}$/.test(digits) && digits.length !== 10) {
-    throw new AppError(400, 'Please enter a valid 10-digit mobile number.');
-  }
-  if (digits.length !== 10) {
-    throw new AppError(400, 'Please enter a valid 10-digit mobile number.');
   }
   if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     throw new AppError(400, 'Please enter a valid email address or leave it blank.');

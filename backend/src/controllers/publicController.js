@@ -12,7 +12,10 @@ exports.getPublicSlots = asyncHandler(async (req, res) => {
 });
 
 exports.createCustomerBooking = asyncHandler(async (req, res) => {
-  const result = await publicService.createCustomerBooking(req.body || {});
+  const result = await publicService.createCustomerBooking({
+    ...(req.body || {}),
+    authenticatedPhone: req.customer?.phoneDigits,
+  });
   res.status(201).json(result);
 });
 

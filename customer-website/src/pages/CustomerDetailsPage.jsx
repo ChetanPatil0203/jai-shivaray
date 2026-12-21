@@ -7,8 +7,11 @@ import {
   CalendarDays,
   CheckCircle2,
   Clock,
+  Lock,
+  Phone,
   QrCode,
   ShieldCheck,
+  UserPlus,
   UserRound,
 } from 'lucide-react';
 import { useCourt } from '../context/CourtContext';
@@ -24,7 +27,10 @@ export default function CustomerDetailsPage() {
     setLastConfirmedBooking,
     customerSession,
     updateCustomerAuth,
+    logoutCustomer,
   } = useCourt();
+  const token = customerSession?.token || '';
+  const verifiedPhone = customerSession?.phone || '';
 
   const [slotInfo, setSlotInfo] = useState(() => {
     if (selectedSlot?.date && selectedSlot?.time) return selectedSlot;
@@ -43,12 +49,67 @@ export default function CustomerDetailsPage() {
   }, [selectedSlot]);
 
   const [fullName, setFullName] = useState(customerSession?.name || '');
-  const [phone, setPhone] = useState(customerSession?.phone || '');
+  const [phone, setPhone] = useState(verifiedPhone || '');
   const [email, setEmail] = useState(customerSession?.email || '');
   const [paymentMethod, setPaymentMethod] = useState('Cash');
   const [agreed, setAgreed] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (verifiedPhone) {
+      setPhone(verifiedPhone);
+    }
+    if (customerSession?.name && !fullName) {
+      setFullName(customerSession.name);
+    }
+    if (customerSession?.email && !email) {
+      setEmail(customerSession.email);
+    }
+  }, [verifiedPhone, customerSession?.name, customerSession?.email, fullName, email]);
+
+  if (!token) {
+    return (
+      <section className="section">
+        <div className="container" style={{ maxWidth: 640 }}>
+          <div className="card" style={{ padding: 34, textAlign: 'center' }}>
+            <div className="feature-icon" style={{ margin: '0 auto 14px' }}>
+              <Lock size={22} />
+            </div>
+            <span className="pill-badge badge-red" style={{ marginBottom: 10 }}>
+              Login Required
+            </span>
+            <h2>Login to Complete Your Booking</h2>
+            <p style={{ color: 'var(--muted)', marginTop: 10, marginBottom: 20 }}>
+              Booking without logging in is disabled. Please login with your 10-digit mobile number
+              and OTP first
+              {slotInfo?.date && slotInfo?.time
+                ? ` to lock ${formatReadableDate(slotInfo.date)} (${slotInfo.time}).`
+                : '.'}
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'center', gap: 12, flexWrap: 'wrap' }}>
+              <Link
+                to="/login"
+                state={{ from: '/checkout', reason: 'booking_required' }}
+                className="btn btn-primary"
+              >
+                <Phone size={17} />
+                Login with Mobile OTP
+              </Link>
+              <Link
+                to="/register"
+                state={{ from: '/checkout', reason: 'booking_required' }}
+                className="btn btn-outline"
+              >
+                <UserPlus size={17} />
+                Create Account
+              </Link>
+            </div>
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   if (!slotInfo?.date || !slotInfo?.time) {
     return (
@@ -96,17 +157,20 @@ export default function CustomerDetailsPage() {
     setError('');
     setSubmitting(true);
     try {
-      const res = await publicApi.createBooking({
-        customer: cleanName,
-        phone: digits,
-        email: cleanEmail,
-        date: slotInfo.date,
-        time: slotInfo.time,
-        paymentMethod,
-      });
+      const res = await publicApi.createBooking(
+        {
+          customer: cleanName,
+          phone: verifiedPhone || digits,
+          email: cleanEmail,
+          date: slotInfo.date,
+          time: slotInfo.time,
+          paymentMethod,
+        },
+        token,
+      );
 
       if (res?.customerToken) {
-        updateCustomerAuth(res.customerToken, digits, cleanName, cleanEmail);
+        updateCustomerAuth(res.customerToken, verifiedPhone || digits, cleanName, cleanEmail);
       }
       if (res?.booking) {
         setLastConfirmedBooking(res.booking);
@@ -120,6 +184,13 @@ export default function CustomerDetailsPage() {
       }
       navigate('/confirmation');
     } catch (err) {
+      if (err?.status === 401) {
+        logoutCustomer();
+        navigate('/login', {
+          state: { from: '/checkout', reason: 'booking_required' },
+        });
+        return;
+      }
       setError(
         err?.message || 'Unable to confirm booking right now. Please check slot availability.',
       );
@@ -198,21 +269,34 @@ export default function CustomerDetailsPage() {
             </div>
 
             <div className="form-group">
-              <label htmlFor="mobile-number" className="form-label">
-                Mobile Number *
-              </label>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  marginBottom: 6,
+                }}
+              >
+                <label htmlFor="mobile-number" className="form-label" style={{ marginBottom: 0 }}>
+                  Verified Mobile Number *
+                </label>
+                <Link
+                  to="/login"
+                  state={{ from: '/checkout', reason: 'booking_required' }}
+                  style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--red)' }}
+                >
+                  Change Account
+                </Link>
+              </div>
               <input
                 id="mobile-number"
                 type="tel"
                 inputMode="numeric"
                 maxLength={13}
                 value={phone}
-                onChange={(e) => {
-                  setPhone(e.target.value);
-                  setError('');
-                }}
-                placeholder="10-digit mobile number"
+                readOnly
                 className="form-input"
+                style={{ background: '#F1F5F9', fontWeight: 700, color: 'var(--navy)' }}
                 required
               />
             </div>

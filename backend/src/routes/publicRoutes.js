@@ -6,7 +6,7 @@ const router = express.Router();
 
 router.get('/info', publicController.getPublicInfo);
 router.get('/slots', publicController.getPublicSlots);
-router.post('/bookings', publicController.createCustomerBooking);
+router.post('/bookings', requireCustomerAuth, publicController.createCustomerBooking);
 
 router.post('/my-bookings/request-otp', publicController.requestCustomerOtp);
 router.post('/my-bookings/verify-otp', publicController.verifyCustomerOtp);
