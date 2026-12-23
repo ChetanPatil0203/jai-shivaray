@@ -1,0 +1,7 @@
+*.png -filter -diff -merge binary
+*.jpg -filter -diff -merge binary
+*.jpeg -filter -diff -merge binary
+*.gif -filter -diff -merge binary
+*.ico -filter -diff -merge binary
+*.webp -filter -diff -merge binary
+*.mp4 -filter -diff -merge binary
