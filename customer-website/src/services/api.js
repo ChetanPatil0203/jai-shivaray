@@ -1,6 +1,10 @@
 const DEFAULT_CLOUD_API = 'https://jai-shivaray.onrender.com/api';
 
-const API_BASE = (import.meta.env.VITE_API_URL || DEFAULT_CLOUD_API).replace(/\/+$/, '');
+const API_BASE = (
+  import.meta.env.DEV && import.meta.env.VITE_FORCE_CLOUD_API !== 'true'
+    ? '/api'
+    : import.meta.env.VITE_API_URL || DEFAULT_CLOUD_API
+).replace(/\/+$/, '');
 const CUSTOMER_TOKEN_KEY = 'jsk_customer_token';
 const CUSTOMER_PHONE_KEY = 'jsk_customer_phone';
 const CUSTOMER_NAME_KEY = 'jsk_customer_name';
@@ -46,7 +50,10 @@ async function request(path, { method = 'GET', body, token, timeoutMs = 45000 } 
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
 
   try {
-    const headers = { 'Content-Type': 'application/json' };
+    const headers = {};
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+    }
     if (token) {
       headers.Authorization = `Bearer ${token}`;
     }
@@ -85,20 +92,20 @@ export const publicApi = {
       body: payload,
       token,
     }),
-  requestOtp: (phone) =>
-    request('/public/my-bookings/request-otp', {
+  loginWithPassword: ({ phone, password }) =>
+    request('/public/auth/login', {
       method: 'POST',
-      body: { phone },
+      body: { phone, password },
     }),
-  verifyOtp: (phone, otp, challengeToken) =>
-    request('/public/my-bookings/verify-otp', {
+  registerWithPassword: ({ name, phone, email, password }) =>
+    request('/public/auth/register', {
       method: 'POST',
-      body: { phone, otp, challengeToken },
+      body: { name, phone, email, password },
     }),
-  registerWithOtp: (payload) =>
-    request('/public/my-bookings/register', {
+  resetPassword: ({ phone, name, newPassword }) =>
+    request('/public/auth/reset-password', {
       method: 'POST',
-      body: payload,
+      body: { phone, name, newPassword },
     }),
   getMyBookings: (token) =>
     request('/public/my-bookings', {

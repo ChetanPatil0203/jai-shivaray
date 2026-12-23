@@ -18,6 +18,11 @@ function getDbConfig(withDatabase = true) {
       password: decodeURIComponent(parsed.password || ''),
       waitForConnections: true,
       connectionLimit: 10,
+      maxIdle: 5,
+      idleTimeout: 60000,
+      enableKeepAlive: true,
+      keepAliveInitialDelay: 10000,
+      connectTimeout: 15000,
       queueLimit: 0,
       multipleStatements: true,
     };
@@ -35,6 +40,11 @@ function getDbConfig(withDatabase = true) {
     password: process.env.DB_PASSWORD ?? '',
     waitForConnections: true,
     connectionLimit: 10,
+    maxIdle: 5,
+    idleTimeout: 60000,
+    enableKeepAlive: true,
+    keepAliveInitialDelay: 10000,
+    connectTimeout: 15000,
     queueLimit: 0,
     multipleStatements: true,
   };
@@ -124,6 +134,8 @@ async function initializeDatabase() {
   await ensureColumn('admins', 'reset_otp', 'reset_otp VARCHAR(120) NULL AFTER password_hash');
   await ensureColumn('admins', 'reset_otp_expires_at', 'reset_otp_expires_at DATETIME NULL AFTER reset_otp');
   await ensureColumn('court_settings', 'upi_id', "upi_id VARCHAR(120) NOT NULL DEFAULT 'jaishivaray@upi' AFTER location");
+  await ensureColumn('customers', 'email', 'email VARCHAR(120) NULL AFTER phone');
+  await ensureColumn('customers', 'password_hash', 'password_hash VARCHAR(255) NULL AFTER email');
   await ensureColumn('bookings', 'court_fee', 'court_fee INT NOT NULL DEFAULT 300 AFTER source');
   await ensureColumn('bookings', 'addons_json', 'addons_json TEXT NULL AFTER court_fee');
   await ensureColumn('bookings', 'addons_total', 'addons_total INT NOT NULL DEFAULT 0 AFTER addons_json');

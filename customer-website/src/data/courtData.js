@@ -1,52 +1,54 @@
 import heroCourtImg from '../assets/hero-court.jpg';
+import heroStadiumImg from '../assets/hero-stadium.jpg';
+import playerActionImg from '../assets/player-action.jpg';
 import gallerySmashImg from '../assets/gallery-smash.jpg';
 import galleryRallyImg from '../assets/gallery-rally.jpg';
 import galleryFacilityImg from '../assets/gallery-facility.jpg';
 import stadiumSpotlightImg from '../assets/stadium-spotlight.jpg';
+import realCourt1Img from '../assets/real-court-1.jpg';
+import realCourt2Img from '../assets/real-court-2.jpg';
+import realEntranceImg from '../assets/real-entrance.webp';
+import realCourtTourVideo from '../assets/real-court-tour.mp4';
 
 export const COURT_IMAGES = {
   hero: heroCourtImg,
+  stadium: heroStadiumImg,
+  playerAction: playerActionImg,
   smash: gallerySmashImg,
   rally: galleryRallyImg,
   facility: galleryFacilityImg,
   spotlight: stadiumSpotlightImg,
+  realCourt1: realCourt1Img,
+  realCourt2: realCourt2Img,
+  realEntrance: realEntranceImg,
+  tourVideo: realCourtTourVideo,
 };
 
 export const GALLERY_ITEMS = [
   {
     id: 'gal-1',
-    title: 'Main Indoor Wooden Court',
-    category: 'Indoor Court',
-    description: 'Professional shock-absorbing maple hardwood court with crisp international boundary markings.',
-    src: heroCourtImg,
+    title: 'Jai Shivaray Kelivanam Indoor Court',
+    category: 'Our Court',
+    featured: true,
+    description:
+      'Original view of our green tournament-grade indoor court, bright LED lighting, and high-ceiling hall.',
+    src: realCourt1Img,
   },
   {
     id: 'gal-2',
-    title: 'Spacious Playing Hall & Seating',
+    title: 'Playing Area & Sideline Deck',
     category: 'Playing Area',
-    description: 'Well-ventilated indoor arena with side bench seating, gear cubbies, and generous run-off space.',
-    src: galleryFacilityImg,
+    description:
+      'Full court view featuring crisp boundary lines, regulation net, and comfortable player benches.',
+    src: realCourt2Img,
   },
   {
     id: 'gal-3',
-    title: 'High-Intensity Singles & Doubles Rally',
-    category: 'Action Shots',
-    description: 'Bright anti-glare overhead LED fixtures ensure clear shuttle visibility during fast rallies.',
-    src: galleryRallyImg,
-  },
-  {
-    id: 'gal-4',
-    title: 'Power Smash Practice Zone',
-    category: 'Action Shots',
-    description: 'High ceiling clearance built for effortless clears, lifts, and jump smashes.',
-    src: gallerySmashImg,
-  },
-  {
-    id: 'gal-5',
-    title: 'Evening Stadium Lighting & Facilities',
-    category: 'Court Facilities',
-    description: 'Uniform tournament-grade illumination, shuttlecock & gear space for 5 AM – 11 PM sessions.',
-    src: stadiumSpotlightImg,
+    title: 'JSK Sports Main Entrance (Dadawadi)',
+    category: 'Facilities',
+    description:
+      'Exterior view of Jai Shivaray Kelivanam · JSK Sports Badminton Court on Service Road, Dadawadi, Jalgaon.',
+    src: realEntranceImg,
   },
 ];
 
@@ -74,7 +76,7 @@ export const FACILITIES = [
 ];
 
 export const SOCIAL_LINKS = {
-  instagram: 'https://www.instagram.com/',
+  instagram: 'https://www.instagram.com/jsk.sportsacademy/',
   facebook: 'https://www.facebook.com/',
   mapsQuery:
     'https://www.google.com/maps/search/?api=1&query=Jai+Shivaray+Kelivanam+Badminton+Court+Service+Road+Jain+Mandir+Gujral+Petrol+Pump+Dadawadi+Jalgaon',

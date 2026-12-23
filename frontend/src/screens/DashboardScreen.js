@@ -1,29 +1,37 @@
-import React, { useCallback } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Animated,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import {
   ArrowDownRight,
+  ArrowRight,
   ArrowUpRight,
   Banknote,
   Bell,
   CalendarDays,
   CalendarPlus,
   Check,
-  CheckCircle2,
   ChevronRight,
   Clock3,
   LayoutGrid,
   LockKeyhole,
   QrCode,
-  RefreshCw,
   TrendingUp,
   UsersRound,
-  WifiOff,
   X,
 } from 'lucide-react-native';
-import { Badge, Card, ProgressBar, SectionTitle } from '../components/ui';
+import { HeroShuttleBadge, HeroSmashRight } from '../components/SplashArtwork';
+import { Badge, Card, SafeImage } from '../components/ui';
 import { useApp } from '../context/AppContext';
 import { computeBookingAnalytics } from '../utils/analytics';
 import { toDateKey } from '../utils/dates';
@@ -31,28 +39,13 @@ import { colors, redShadow, shadow } from '../theme';
 
 function getTimeGreeting() {
   const hour = new Date().getHours();
-  if (hour < 12) return 'GOOD MORNING';
-  if (hour < 17) return 'GOOD AFTERNOON';
-  return 'GOOD EVENING';
+  if (hour < 12) return 'Good Morning';
+  if (hour < 17) return 'Good Afternoon';
+  return 'Good Evening';
 }
 
 function getFormattedDate() {
   const d = new Date();
-  const months = [
-    'January',
-    'February',
-    'March',
-    'April',
-    'May',
-    'June',
-    'July',
-    'August',
-    'September',
-    'October',
-    'November',
-    'December',
-  ];
-  const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   try {
     return d.toLocaleDateString('en-IN', {
       weekday: 'long',
@@ -61,63 +54,117 @@ function getFormattedDate() {
       year: 'numeric',
     });
   } catch {
-    return `${days[d.getDay()]}, ${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`;
+    return d.toDateString();
   }
 }
 
-function RevenueCourtAccent() {
+function AnimatedNumberText({ value, prefix = '', style, ...props }) {
+  const anim = useRef(new Animated.Value(value)).current;
+  const [display, setDisplay] = useState(value);
+
+  useEffect(() => {
+    const id = anim.addListener(({ value: v }) => {
+      setDisplay(Math.round(v));
+    });
+    Animated.timing(anim, {
+      toValue: value,
+      duration: 450,
+      useNativeDriver: false,
+    }).start();
+    return () => anim.removeListener(id);
+  }, [value, anim]);
+
   return (
-    <View style={styles.revAccentBox} pointerEvents="none">
-      <Svg width={118} height={96} viewBox="0 0 118 96" fill="none">
-        {/* Minimal Emerald Court Corner */}
+    <Text style={style} {...props}>
+      {prefix}
+      {Number(display || 0).toLocaleString('en-IN')}
+    </Text>
+  );
+}
+
+function AnimatedUtilizationBar({ percent }) {
+  const safePct = Math.max(0, Math.min(100, Number(percent || 0)));
+  const widthAnim = useRef(new Animated.Value(safePct)).current;
+
+  useEffect(() => {
+    Animated.timing(widthAnim, {
+      toValue: safePct,
+      duration: 500,
+      useNativeDriver: false,
+    }).start();
+  }, [safePct, widthAnim]);
+
+  const widthInterpolate = widthAnim.interpolate({
+    inputRange: [0, 100],
+    outputRange: ['0%', '100%'],
+  });
+
+  return (
+    <View style={styles.utilTrack}>
+      <Animated.View style={[styles.utilFill, { width: widthInterpolate }]} />
+    </View>
+  );
+}
+
+function RevenueShuttleArt({ compact }) {
+  const artW = compact ? 104 : 122;
+  const artH = compact ? 86 : 100;
+  return (
+    <View style={[styles.revArtBox, compact && styles.revArtBoxCompact]} pointerEvents="none">
+      <Svg width={artW} height={artH} viewBox="0 0 130 106" fill="none">
+        {/* Minimal translucent court corner */}
+        <Path d="M18 98 L54 46 L130 46 L130 98 Z" fill="#0F766E" fillOpacity="0.14" />
+        <Line x1="25" y1="92" x2="58" y2="49" stroke="#0F766E" strokeOpacity="0.28" strokeWidth="1.4" />
+        <Line x1="54" y1="49" x2="128" y2="49" stroke="#0F766E" strokeOpacity="0.28" strokeWidth="1.4" />
+        <Line x1="40" y1="70" x2="128" y2="70" stroke="#0F766E" strokeOpacity="0.2" strokeWidth="1.2" />
+        {/* Speed motion trails */}
+        <Line x1="36" y1="68" x2="70" y2="48" stroke="#FF9F1C" strokeOpacity="0.45" strokeWidth="2.4" strokeLinecap="round" />
+        <Line x1="46" y1="76" x2="76" y2="56" stroke="#E51E2A" strokeOpacity="0.32" strokeWidth="1.8" strokeLinecap="round" />
+        {/* Crisp shuttlecock */}
         <Path
-          d="M12 88 L46 42 L118 42 L118 88 Z"
-          fill="#0F766E"
-          fillOpacity="0.12"
+          d="M72 48 L60 14 L71 19 L81 11 L91 19 L101 13 L86 48 Z"
+          fill="#FFFFFF"
+          stroke={colors.navy}
+          strokeOpacity="0.26"
+          strokeWidth="1.3"
+          strokeLinejoin="round"
         />
-        <Line x1="18" y1="84" x2="50" y2="45" stroke="#0F766E" strokeOpacity="0.28" strokeWidth="1.5" />
-        <Line x1="46" y1="45" x2="116" y2="45" stroke="#0F766E" strokeOpacity="0.28" strokeWidth="1.5" />
-        <Line x1="34" y1="66" x2="116" y2="66" stroke="#0F766E" strokeOpacity="0.2" strokeWidth="1.2" />
-        {/* Crisp Minimal Shuttlecock */}
-        <GTransformShuttle />
+        <Line x1="76" y1="48" x2="69" y2="17" stroke={colors.navy} strokeOpacity="0.18" strokeWidth="1" />
+        <Line x1="79" y1="48" x2="81" y2="12" stroke={colors.navy} strokeOpacity="0.18" strokeWidth="1" />
+        <Line x1="82" y1="48" x2="92" y2="17" stroke={colors.navy} strokeOpacity="0.18" strokeWidth="1" />
+        <Rect x="71" y="46" width="16" height="4.5" rx="1.6" fill={colors.navy} />
+        <Circle cx="79" cy="54.5" r="7.5" fill="#F8FAFC" stroke={colors.navy} strokeOpacity="0.22" strokeWidth="1.3" />
       </Svg>
     </View>
   );
 }
 
-function GTransformShuttle() {
-  return (
-    <>
-      <Path
-        d="M66 48 L52 14 L63 18 L73 11 L82 18 L92 13 L77 48 Z"
-        fill="#FFFFFF"
-        stroke={colors.navy}
-        strokeOpacity="0.24"
-        strokeWidth="1.2"
-      />
-      <Line x1="69" y1="48" x2="62" y2="17" stroke={colors.navy} strokeOpacity="0.18" strokeWidth="1" />
-      <Line x1="72" y1="48" x2="73" y2="12" stroke={colors.navy} strokeOpacity="0.18" strokeWidth="1" />
-      <Line x1="75" y1="48" x2="83" y2="17" stroke={colors.navy} strokeOpacity="0.18" strokeWidth="1" />
-      <Rect x="64" y="46" width="15" height="4" rx="1.5" fill={colors.navy} />
-      <Circle cx="71.5" cy="54" r="7.5" fill="#F8FAFC" stroke={colors.navy} strokeOpacity="0.22" strokeWidth="1.2" />
-    </>
-  );
-}
-
 export default function DashboardScreen({ navigation }) {
+  const { width } = useWindowDimensions();
+  const isSmallPhone = width < 365;
+  const isTinyPhone = width < 340;
+  const hPad = isTinyPhone ? 10 : isSmallPhone ? 12 : 16;
+
   const {
     bookings,
     notifications,
     adminProfile,
     courtSettings,
-    backendConnected,
-    pendingSync,
     syncing,
-    lastSyncedAt,
     syncWithBackend,
     getSlotsForDate,
     updatePayment,
   } = useApp();
+
+  const entranceFade = useRef(new Animated.Value(0)).current;
+  const entranceSlide = useRef(new Animated.Value(12)).current;
+
+  useEffect(() => {
+    Animated.parallel([
+      Animated.timing(entranceFade, { toValue: 1, duration: 420, useNativeDriver: true }),
+      Animated.timing(entranceSlide, { toValue: 0, duration: 420, useNativeDriver: true }),
+    ]).start();
+  }, [entranceFade, entranceSlide]);
 
   useFocusEffect(
     useCallback(() => {
@@ -125,13 +172,18 @@ export default function DashboardScreen({ navigation }) {
     }, [syncWithBackend]),
   );
 
+  const handleRefresh = useCallback(() => {
+    syncWithBackend({ silent: true });
+  }, [syncWithBackend]);
+
   const todayKey = toDateKey(0);
   const yesterdayKey = toDateKey(-1);
 
   const todaySlots = getSlotsForDate(todayKey);
   const availableSlotsCount = todaySlots.filter((s) => s.status === 'Available').length;
   const bookedSlotsCount = todaySlots.filter((s) => s.status === 'Booked').length;
-  const occupancyPct = Math.round((bookedSlotsCount / Math.max(todaySlots.length, 1)) * 100);
+  const totalOperatingHours = Math.max(todaySlots.length, 1);
+  const occupancyPct = Math.round((bookedSlotsCount / totalOperatingHours) * 100);
 
   const todayBookings = bookings.filter((b) => b.date === todayKey && b.status !== 'Cancelled');
   const confirmedCount = bookings.filter((b) => b.status === 'Confirmed').length;
@@ -166,78 +218,145 @@ export default function DashboardScreen({ navigation }) {
         refreshControl={
           <RefreshControl
             refreshing={syncing}
-            onRefresh={() => syncWithBackend({ silent: false })}
+            onRefresh={handleRefresh}
             colors={[colors.red]}
             tintColor={colors.red}
           />
         }
       >
-        {/* Top Crimson Brand Header */}
-        <View style={styles.topBanner}>
-          <View style={styles.topRow}>
-            <Pressable
-              onPress={() => navigation.navigate('Profile')}
-              style={({ pressed }) => [styles.avatarBtn, pressed && { opacity: 0.85 }]}
-              accessibilityLabel="Admin Profile"
-            >
-              <Text style={styles.avatarText}>{adminProfile.initials}</Text>
-            </Pressable>
+        {/* Compact Dark Navy Stadium Brand Header */}
+        <View style={[styles.heroBanner, { paddingHorizontal: hPad }]}>
+          <SafeImage
+            source={require('../assets/splash-stadium-navy.jpg')}
+            fallbackColor={colors.navyDeep}
+            style={[styles.heroBgImg, { width }]}
+            resizeMode="cover"
+          />
+          <View style={styles.heroScrim} />
+          <View style={styles.heroRightSilhouette} pointerEvents="none">
+            <HeroSmashRight width={128} height={116} />
+          </View>
+          <View style={styles.heroRedCornerSlash} pointerEvents="none" />
 
-            <View style={styles.headerTextCol}>
-              <Text style={styles.greeting} numberOfLines={1}>
-                {getTimeGreeting()}, {firstName.toUpperCase()}
-              </Text>
-              <Text
-                style={styles.courtBrand}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.82}
-              >
-                {courtSettings.courtName}
-              </Text>
-              <View style={styles.metaLine}>
-                <CalendarDays size={11} color="rgba(255,255,255,0.9)" />
-                <Text
-                  style={styles.dateText}
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.8}
-                >
-                  {getFormattedDate()} · {courtSettings.courtCount} Court | ₹
-                  {courtSettings.pricePerHour}/hr
-                </Text>
+          <View
+            style={{
+              maxWidth: width >= 640 ? 680 : undefined,
+              width: '100%',
+              alignSelf: 'center',
+              zIndex: 3,
+            }}
+          >
+            {/* Top Brand + Bell Row */}
+            <View style={styles.brandTopRow}>
+              <View style={styles.brandLeftRow}>
+                <HeroShuttleBadge size={isSmallPhone ? 42 : 48} navy={colors.navyDeep} />
+                <View style={styles.brandTextWrap}>
+                  <Text
+                    style={[styles.brandTitleWhite, isSmallPhone && { fontSize: 16.5, lineHeight: 19 }]}
+                    maxFontSizeMultiplier={1.15}
+                  >
+                    Jai Shivaray
+                  </Text>
+                  <Text
+                    style={[styles.brandTitleSaffronLine, isSmallPhone && { fontSize: 16.5, lineHeight: 19 }]}
+                    maxFontSizeMultiplier={1.15}
+                  >
+                    Kelivanam
+                  </Text>
+                  <Text style={styles.brandCourtSub} maxFontSizeMultiplier={1.15}>
+                    Badminton Court · Admin Panel
+                  </Text>
+                </View>
               </View>
+
+              <Pressable
+                onPress={() => navigation.navigate('Notifications')}
+                style={({ pressed }) => [
+                  styles.bellBtn,
+                  isSmallPhone && { width: 38, height: 38, borderRadius: 19 },
+                  pressed && { opacity: 0.8 },
+                ]}
+                hitSlop={6}
+                accessibilityLabel="Notifications"
+              >
+                <Bell size={isSmallPhone ? 18 : 20} color={colors.white} strokeWidth={2.2} />
+                {unreadCount > 0 ? (
+                  <View style={styles.unreadBadge}>
+                    <Text style={styles.unreadText} maxFontSizeMultiplier={1.1}>
+                      {unreadCount > 9 ? '9+' : unreadCount}
+                    </Text>
+                  </View>
+                ) : null}
+              </Pressable>
             </View>
 
-            <Pressable
-              onPress={() => navigation.navigate('Notifications')}
-              style={({ pressed }) => [styles.bellBtn, pressed && { opacity: 0.8 }]}
-              accessibilityLabel="Notifications"
-            >
-              <Bell size={20} color={colors.white} strokeWidth={2.2} />
-              {unreadCount > 0 ? (
-                <View style={styles.unreadBadge}>
-                  <Text style={styles.unreadText}>{unreadCount > 9 ? '9+' : unreadCount}</Text>
+            {/* Admin Greeting + Date Row */}
+            <View style={styles.greetingRow}>
+              <Pressable
+                onPress={() => navigation.navigate('Profile')}
+                style={({ pressed }) => [
+                  styles.avatarBtn,
+                  isSmallPhone && { width: 40, height: 40, borderRadius: 20 },
+                  pressed && { opacity: 0.85 },
+                ]}
+                accessibilityLabel="Admin Profile"
+              >
+                <Text style={styles.avatarText} maxFontSizeMultiplier={1.15}>
+                  {adminProfile.initials}
+                </Text>
+              </Pressable>
+
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={[styles.greetingText, isSmallPhone && { fontSize: 15 }]}
+                  maxFontSizeMultiplier={1.15}
+                >
+                  {getTimeGreeting()}, {firstName}
+                </Text>
+                <View style={styles.metaDateLine}>
+                  <CalendarDays size={12} color={colors.saffron} />
+                  <Text style={styles.dateText} maxFontSizeMultiplier={1.15}>
+                    {getFormattedDate()} · {courtSettings.courtCount} Court | ₹
+                    {courtSettings.pricePerHour}/hr
+                  </Text>
                 </View>
-              ) : null}
-            </Pressable>
+              </View>
+            </View>
           </View>
         </View>
 
-        <View style={styles.bodyPad}>
-          {/* Revenue Overview White Card */}
+        <Animated.View
+          style={[
+            styles.bodyPad,
+            {
+              paddingHorizontal: hPad,
+              maxWidth: width >= 640 ? 680 : undefined,
+              width: '100%',
+              alignSelf: 'center',
+              opacity: entranceFade,
+              transform: [{ translateY: entranceSlide }],
+            },
+          ]}
+        >
+          {/* Floating Today's Revenue Card */}
           <Pressable
             onPress={() => navigation.navigate('Reports')}
-            style={({ pressed }) => [styles.revenueCard, pressed && { opacity: 0.97 }]}
+            style={({ pressed }) => [
+              styles.revenueCard,
+              isSmallPhone && { padding: 14 },
+              pressed && { opacity: 0.97 },
+            ]}
           >
             <View style={styles.revUpperSection}>
-              <RevenueCourtAccent />
+              <RevenueShuttleArt compact={isSmallPhone} />
 
-              <View style={styles.revTitleRow}>
-                <View style={styles.revIconPill}>
-                  <TrendingUp size={16} color={colors.white} strokeWidth={2.4} />
+              <View style={styles.revHeaderRow}>
+                <View style={styles.revRedBadge}>
+                  <TrendingUp size={14} color={colors.white} strokeWidth={2.6} />
+                  <Text style={styles.revRedBadgeText} maxFontSizeMultiplier={1.15}>
+                    Today’s Revenue
+                  </Text>
                 </View>
-                <Text style={styles.revTitle}>Today’s Revenue</Text>
 
                 {growthPct !== null ? (
                   <View
@@ -252,10 +371,8 @@ export default function DashboardScreen({ navigation }) {
                       <ArrowDownRight size={12} color={colors.danger} strokeWidth={2.6} />
                     )}
                     <Text
-                      style={[
-                        styles.growthText,
-                        growthPct < 0 && { color: colors.danger },
-                      ]}
+                      style={[styles.growthText, growthPct < 0 && { color: colors.danger }]}
+                      maxFontSizeMultiplier={1.15}
                     >
                       {growthPct >= 0 ? `+${growthPct}%` : `${growthPct}%`}
                     </Text>
@@ -263,113 +380,130 @@ export default function DashboardScreen({ navigation }) {
                 ) : null}
               </View>
 
-              <Text style={styles.revAmount}>
-                ₹{analytics.todayRevenue.toLocaleString('en-IN')}
-              </Text>
+              <AnimatedNumberText
+                value={analytics.todayRevenue}
+                prefix="₹"
+                style={[styles.revAmount, isSmallPhone && { fontSize: 34, lineHeight: 40 }]}
+                maxFontSizeMultiplier={1.15}
+              />
 
               <View style={styles.revInfoStack}>
                 <View style={styles.revInfoRow}>
                   <UsersRound size={13} color={colors.navy} strokeWidth={2.2} />
-                  <Text style={styles.revInfoText}>
+                  <Text style={styles.revInfoText} maxFontSizeMultiplier={1.15}>
                     <Text style={styles.revInfoBold}>{todayBookings.length}</Text> active bookings today
                   </Text>
                 </View>
                 <View style={styles.revInfoRow}>
                   <Clock3 size={13} color={colors.navy} strokeWidth={2.2} />
-                  <Text style={styles.revInfoText}>
+                  <Text style={styles.revInfoText} maxFontSizeMultiplier={1.15}>
                     {courtSettings.openingTime} – {courtSettings.closingTime}
                   </Text>
                 </View>
               </View>
             </View>
 
-            <View style={styles.revDivider} />
-
-            <View style={styles.revSplitRow}>
-              <View style={styles.revSplitCell}>
-                <View style={styles.revSplitHead}>
-                  <CalendarDays size={13} color={colors.navy} strokeWidth={2.1} />
-                  <Text style={styles.revSplitLabel}>Weekly Revenue</Text>
+            {/* Weekly & Monthly Revenue Sub-Cards (Equal width & height, zero truncation) */}
+            <View style={[styles.revSubRow, isTinyPhone && { gap: 8 }]}>
+              <View style={[styles.revSubCard, isSmallPhone && { padding: 10 }]}>
+                <View style={styles.revSubTopRow}>
+                  <View style={styles.revSubIcon}>
+                    <CalendarDays size={13} color={colors.white} strokeWidth={2.3} />
+                  </View>
+                  <Text style={styles.revSubLabel} maxFontSizeMultiplier={1.15}>
+                    Weekly Revenue
+                  </Text>
                 </View>
-                <Text style={styles.revSplitValue}>
-                  ₹{analytics.weeklyRevenue.toLocaleString('en-IN')}
-                </Text>
+                <AnimatedNumberText
+                  value={analytics.weeklyRevenue}
+                  prefix="₹"
+                  style={[styles.revSubValue, isSmallPhone && { fontSize: 16.5 }]}
+                  maxFontSizeMultiplier={1.15}
+                />
               </View>
 
-              <View style={styles.revVertRule} />
-
-              <View style={styles.revSplitCell}>
-                <View style={styles.revSplitHead}>
-                  <CalendarDays size={13} color={colors.navy} strokeWidth={2.1} />
-                  <Text style={styles.revSplitLabel}>Monthly Revenue</Text>
+              <View style={[styles.revSubCard, isSmallPhone && { padding: 10 }]}>
+                <View style={styles.revSubTopRow}>
+                  <View style={styles.revSubIcon}>
+                    <CalendarDays size={13} color={colors.white} strokeWidth={2.3} />
+                  </View>
+                  <Text style={styles.revSubLabel} maxFontSizeMultiplier={1.15}>
+                    Monthly Revenue
+                  </Text>
                 </View>
-                <Text style={styles.revSplitValue}>
-                  ₹{analytics.monthlyRevenue.toLocaleString('en-IN')}
-                </Text>
+                <AnimatedNumberText
+                  value={analytics.monthlyRevenue}
+                  prefix="₹"
+                  style={[styles.revSubValue, isSmallPhone && { fontSize: 16.5 }]}
+                  maxFontSizeMultiplier={1.15}
+                />
               </View>
             </View>
 
-            <View style={styles.revDivider} />
-
-            <View style={styles.utilSection}>
+            {/* Animated Court Utilization Bar */}
+            <View style={[styles.utilBox, isSmallPhone && { padding: 10 }]}>
               <View style={styles.utilHead}>
                 <View style={styles.utilLeft}>
-                  <LayoutGrid size={14} color={colors.navy} strokeWidth={2.1} />
-                  <Text style={styles.utilLabel}>Court Utilization</Text>
+                  <LayoutGrid size={14} color={colors.navy} strokeWidth={2.2} />
+                  <Text style={styles.utilLabel} maxFontSizeMultiplier={1.15}>
+                    Court Utilization
+                  </Text>
                 </View>
-                <Text style={styles.utilValue}>
-                  {bookedSlotsCount}/{todaySlots.length} hrs · {occupancyPct}%
+                <Text style={styles.utilPctText} maxFontSizeMultiplier={1.15}>
+                  {occupancyPct}%
                 </Text>
               </View>
-              <ProgressBar
-                percent={occupancyPct}
-                color={colors.red}
-                trackColor="#E8ECF3"
-                height={7}
-              />
+              <AnimatedUtilizationBar percent={occupancyPct} />
+              <View style={styles.utilFootRow}>
+                <Text style={styles.utilFootText} maxFontSizeMultiplier={1.15}>
+                  {bookedSlotsCount}/{totalOperatingHours} hrs booked
+                </Text>
+                <Text style={styles.utilFootAvail} maxFontSizeMultiplier={1.15}>
+                  {availableSlotsCount} hrs available today
+                </Text>
+              </View>
             </View>
-          </Pressable>
-
-          <Pressable
-            onPress={() => syncWithBackend({ silent: false })}
-            style={({ pressed }) => [
-              styles.syncStrip,
-              backendConnected && !pendingSync ? styles.syncStripLive : styles.syncStripWarn,
-              pressed && { opacity: 0.85 },
-            ]}
-          >
-            <View style={styles.syncStripLeft}>
-              {syncing ? (
-                <RefreshCw size={14} color={colors.navy} strokeWidth={2.3} />
-              ) : backendConnected && !pendingSync ? (
-                <CheckCircle2 size={14} color={colors.success} strokeWidth={2.3} />
-              ) : (
-                <WifiOff size={14} color={colors.warning} strokeWidth={2.3} />
-              )}
-              <Text style={styles.syncStripText} numberOfLines={1}>
-                {syncing
-                  ? 'Syncing cloud bookings...'
-                  : backendConnected && !pendingSync
-                    ? `Cloud Live${lastSyncedAt ? ` · Synced ${lastSyncedAt}` : ''}`
-                    : 'Tap to sync with cloud database'}
-              </Text>
-            </View>
-            <Text style={styles.syncStripAction}>{syncing ? 'Wait' : 'Sync'}</Text>
           </Pressable>
 
           {/* Quick Actions */}
-          <SectionTitle title="Quick Actions" style={{ marginTop: 18, marginBottom: 10 }} />
-          <View style={styles.quickGrid}>
+          <View style={styles.accentSectionHeader}>
+            <View style={styles.accentSectionLeft}>
+              <View style={styles.redAccentBar} />
+              <Text style={styles.accentSectionTitle}>Quick Actions</Text>
+            </View>
+            <Pressable
+              onPress={() => navigation.navigate('More')}
+              hitSlop={8}
+              style={styles.accentRightRow}
+            >
+              <Text style={styles.accentRightLink}>View All</Text>
+              <ArrowRight size={14} color={colors.red} strokeWidth={2.5} />
+            </Pressable>
+          </View>
+
+          <View style={[styles.quickGrid, isTinyPhone && { gap: 6 }]}>
             {quickActions.map(({ label, icon: Icon, route }) => (
               <Pressable
                 key={label}
                 onPress={() => navigation.navigate(route)}
-                style={({ pressed }) => [styles.quickCard, pressed && { opacity: 0.85 }]}
+                style={({ pressed }) => [
+                  styles.quickCard,
+                  isSmallPhone && { minHeight: 82, paddingVertical: 8, paddingHorizontal: 3 },
+                  pressed && { opacity: 0.88, transform: [{ scale: 0.97 }] },
+                ]}
               >
-                <View style={styles.quickIconWrap}>
-                  <Icon size={20} color={colors.red} strokeWidth={2.2} />
+                <View
+                  style={[
+                    styles.quickIconCircle,
+                    isSmallPhone && { width: 36, height: 36, borderRadius: 18 },
+                  ]}
+                >
+                  <Icon size={isSmallPhone ? 18 : 20} color={colors.red} strokeWidth={2.2} />
                 </View>
-                <Text style={styles.quickLabel} numberOfLines={2}>
+                <Text
+                  style={[styles.quickLabel, isTinyPhone && { fontSize: 10, lineHeight: 13 }]}
+                  maxFontSizeMultiplier={1.12}
+                >
                   {label}
                 </Text>
               </Pressable>
@@ -377,109 +511,151 @@ export default function DashboardScreen({ navigation }) {
           </View>
 
           {/* Operations Snapshot */}
-          <SectionTitle
-            title="Operations Snapshot"
-            rightLabel="Manage Slots >"
-            onRightPress={() => navigation.navigate('Slots')}
-            style={{ marginTop: 18, marginBottom: 10 }}
-          />
+          <View style={styles.accentSectionHeader}>
+            <View style={styles.accentSectionLeft}>
+              <View style={styles.redAccentBar} />
+              <Text style={styles.accentSectionTitle}>Operations Snapshot</Text>
+            </View>
+            <Pressable
+              onPress={() => navigation.navigate('Slots')}
+              hitSlop={8}
+              style={styles.accentRightRow}
+            >
+              <Text style={styles.accentRightLink}>Manage Slots</Text>
+              <ArrowRight size={14} color={colors.red} strokeWidth={2.5} />
+            </Pressable>
+          </View>
 
-          <View style={styles.snapPrimaryRow}>
-            <Card style={styles.snapWideCard} onPress={() => navigation.navigate('Bookings')}>
-              <View style={[styles.snapCircleIcon, { backgroundColor: colors.lightRed }]}>
-                <CalendarDays size={17} color={colors.red} strokeWidth={2.2} />
-              </View>
-              <View style={styles.snapWideBody}>
-                <Text style={styles.snapWideLabel} numberOfLines={1}>
-                  Total Bookings
+          <View style={[styles.snapPrimaryRow, isTinyPhone && { gap: 8 }]}>
+            <Card
+              style={[styles.snapWideCard, isSmallPhone && { padding: 11 }]}
+              onPress={() => navigation.navigate('Bookings')}
+            >
+              <View style={styles.snapWideTopRow}>
+                <View
+                  style={[
+                    styles.snapCircleIcon,
+                    isSmallPhone && { width: 32, height: 32, borderRadius: 16 },
+                    { backgroundColor: colors.lightRed },
+                  ]}
+                >
+                  <CalendarDays size={16} color={colors.red} strokeWidth={2.2} />
+                </View>
+                <Text style={styles.snapWideVal} maxFontSizeMultiplier={1.15}>
+                  {bookings.length}
                 </Text>
-                <View style={styles.snapWideValRow}>
-                  <Text style={styles.snapWideVal}>{bookings.length}</Text>
-                  <View style={[styles.snapPill, { backgroundColor: colors.lightRed }]}>
-                    <Text style={[styles.snapPillText, { color: colors.red }]}>All Time</Text>
-                  </View>
+                <View style={[styles.snapPill, { backgroundColor: colors.lightRed }]}>
+                  <Text style={[styles.snapPillText, { color: colors.red }]} maxFontSizeMultiplier={1.1}>
+                    All Time
+                  </Text>
                 </View>
               </View>
+              <Text style={styles.snapWideLabel} maxFontSizeMultiplier={1.15}>
+                Total Bookings
+              </Text>
             </Card>
 
-            <Card style={styles.snapWideCard} onPress={() => navigation.navigate('Slots')}>
-              <View style={[styles.snapCircleIcon, { backgroundColor: colors.successSoft }]}>
-                <Clock3 size={17} color={colors.success} strokeWidth={2.2} />
-              </View>
-              <View style={styles.snapWideBody}>
-                <Text style={styles.snapWideLabel} numberOfLines={1}>
-                  Available Slots
+            <Card
+              style={[styles.snapWideCard, isSmallPhone && { padding: 11 }]}
+              onPress={() => navigation.navigate('Slots')}
+            >
+              <View style={styles.snapWideTopRow}>
+                <View
+                  style={[
+                    styles.snapCircleIcon,
+                    isSmallPhone && { width: 32, height: 32, borderRadius: 16 },
+                    { backgroundColor: colors.successSoft },
+                  ]}
+                >
+                  <Clock3 size={16} color={colors.success} strokeWidth={2.2} />
+                </View>
+                <Text style={styles.snapWideVal} maxFontSizeMultiplier={1.15}>
+                  {availableSlotsCount}
                 </Text>
-                <View style={styles.snapWideValRow}>
-                  <Text style={styles.snapWideVal}>{availableSlotsCount}</Text>
-                  <View style={[styles.snapPill, { backgroundColor: colors.successSoft }]}>
-                    <Text style={[styles.snapPillText, { color: colors.success }]}>Today</Text>
-                  </View>
+                <View style={[styles.snapPill, { backgroundColor: colors.successSoft }]}>
+                  <Text
+                    style={[styles.snapPillText, { color: colors.success }]}
+                    maxFontSizeMultiplier={1.1}
+                  >
+                    Today
+                  </Text>
                 </View>
               </View>
+              <Text style={styles.snapWideLabel} maxFontSizeMultiplier={1.15}>
+                Available Slots
+              </Text>
             </Card>
           </View>
 
-          <View style={styles.snapStatusRow}>
-            <Card style={styles.snapMiniCard} onPress={() => navigation.navigate('Bookings')}>
-              <View style={[styles.statusSolidDot, { backgroundColor: colors.success }]}>
-                <Check size={13} color={colors.white} strokeWidth={3} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text
-                  style={styles.snapMiniLabel}
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.85}
-                >
-                  Confirmed
+          <View style={[styles.snapStatusRow, isTinyPhone && { gap: 6 }]}>
+            <Card
+              style={[styles.snapMiniCard, isSmallPhone && { paddingHorizontal: 8, paddingVertical: 10 }]}
+              onPress={() => navigation.navigate('Bookings')}
+            >
+              <View style={styles.snapMiniTop}>
+                <View style={[styles.statusSolidDot, { backgroundColor: colors.success }]}>
+                  <Check size={13} color={colors.white} strokeWidth={3} />
+                </View>
+                <Text style={styles.snapMiniVal} maxFontSizeMultiplier={1.15}>
+                  {confirmedCount}
                 </Text>
-                <Text style={styles.snapMiniVal}>{confirmedCount}</Text>
               </View>
+              <Text style={styles.snapMiniLabel} maxFontSizeMultiplier={1.12}>
+                Confirmed
+              </Text>
             </Card>
 
-            <Card style={styles.snapMiniCard} onPress={() => navigation.navigate('Bookings')}>
-              <View style={[styles.statusSolidDot, { backgroundColor: colors.danger }]}>
-                <X size={13} color={colors.white} strokeWidth={3} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text
-                  style={styles.snapMiniLabel}
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.85}
-                >
-                  Cancelled
+            <Card
+              style={[styles.snapMiniCard, isSmallPhone && { paddingHorizontal: 8, paddingVertical: 10 }]}
+              onPress={() => navigation.navigate('Bookings')}
+            >
+              <View style={styles.snapMiniTop}>
+                <View style={[styles.statusSolidDot, { backgroundColor: colors.red }]}>
+                  <X size={13} color={colors.white} strokeWidth={3} />
+                </View>
+                <Text style={styles.snapMiniVal} maxFontSizeMultiplier={1.15}>
+                  {cancelledCount}
                 </Text>
-                <Text style={styles.snapMiniVal}>{cancelledCount}</Text>
               </View>
+              <Text style={styles.snapMiniLabel} maxFontSizeMultiplier={1.12}>
+                Cancelled
+              </Text>
             </Card>
 
-            <Card style={styles.snapMiniCard} onPress={() => navigation.navigate('Bookings')}>
-              <View style={[styles.statusSolidDot, { backgroundColor: colors.warning }]}>
-                <Clock3 size={13} color={colors.white} strokeWidth={2.6} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text
-                  style={styles.snapMiniLabel}
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.85}
-                >
-                  Pending
+            <Card
+              style={[styles.snapMiniCard, isSmallPhone && { paddingHorizontal: 8, paddingVertical: 10 }]}
+              onPress={() => navigation.navigate('Bookings')}
+            >
+              <View style={styles.snapMiniTop}>
+                <View style={[styles.statusSolidDot, { backgroundColor: colors.saffron }]}>
+                  <Clock3 size={13} color={colors.white} strokeWidth={2.6} />
+                </View>
+                <Text style={styles.snapMiniVal} maxFontSizeMultiplier={1.15}>
+                  {pendingCount}
                 </Text>
-                <Text style={styles.snapMiniVal}>{pendingCount}</Text>
               </View>
+              <Text style={styles.snapMiniLabel} maxFontSizeMultiplier={1.12}>
+                Pending
+              </Text>
             </Card>
           </View>
 
-          {/* Scrollable Today's Schedule preserving working Cash / QR payment actions */}
-          <SectionTitle
-            title="Today’s Schedule"
-            rightLabel="View All"
-            onRightPress={() => navigation.navigate('Bookings')}
-            style={{ marginTop: 20, marginBottom: 10 }}
-          />
+          {/* Today's Schedule */}
+          <View style={styles.accentSectionHeader}>
+            <View style={styles.accentSectionLeft}>
+              <View style={styles.redAccentBar} />
+              <Text style={styles.accentSectionTitle}>Today’s Schedule</Text>
+            </View>
+            <Pressable
+              onPress={() => navigation.navigate('Bookings')}
+              hitSlop={8}
+              style={styles.accentRightRow}
+            >
+              <Text style={styles.accentRightLink}>View All</Text>
+              <ArrowRight size={14} color={colors.red} strokeWidth={2.5} />
+            </Pressable>
+          </View>
+
           <Card style={styles.scheduleCard}>
             {todayBookings.length === 0 ? (
               <View style={styles.emptySchedule}>
@@ -558,90 +734,111 @@ export default function DashboardScreen({ navigation }) {
               ))
             )}
           </Card>
-        </View>
+        </Animated.View>
       </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.red },
+  safe: { flex: 1, backgroundColor: colors.navyDeep },
   scrollContent: {
     backgroundColor: colors.background,
-    paddingBottom: 26,
+    paddingBottom: 28,
   },
 
-  topBanner: {
-    backgroundColor: colors.red,
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 38,
-    borderBottomLeftRadius: 24,
-    borderBottomRightRadius: 24,
+  /* Hero Header */
+  heroBanner: {
+    backgroundColor: colors.navyDeep,
+    paddingTop: 10,
+    paddingBottom: 42,
+    overflow: 'hidden',
+    position: 'relative',
   },
-  topRow: {
+  heroBgImg: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    height: '140%',
+    opacity: 0.42,
+  },
+  heroScrim: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(7, 19, 41, 0.56)',
+  },
+  heroRightSilhouette: {
+    position: 'absolute',
+    right: 4,
+    bottom: 18,
+    opacity: 0.35,
+  },
+  heroRedCornerSlash: {
+    position: 'absolute',
+    right: -30,
+    bottom: -14,
+    width: 150,
+    height: 38,
+    backgroundColor: colors.red,
+    transform: [{ rotate: '-18deg' }],
+    opacity: 0.9,
+  },
+  brandTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    justifyContent: 'space-between',
+    gap: 10,
   },
-  avatarBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: colors.white,
+  brandLeftRow: {
+    flexDirection: 'row',
     alignItems: 'center',
+    gap: 10,
+    flex: 1,
+  },
+  brandTextWrap: {
+    flex: 1,
     justifyContent: 'center',
   },
-  avatarText: {
-    color: colors.red,
-    fontSize: 15,
-    fontWeight: '900',
-  },
-  headerTextCol: {
-    flex: 1,
-  },
-  greeting: {
-    color: 'rgba(255,255,255,0.88)',
-    fontSize: 10.5,
-    fontWeight: '700',
-    letterSpacing: 0.9,
-  },
-  courtBrand: {
+  brandTitleWhite: {
     color: colors.white,
     fontSize: 18,
+    lineHeight: 20,
     fontWeight: '900',
-    marginTop: 1,
+    fontStyle: 'italic',
     letterSpacing: -0.2,
   },
-  metaLine: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    marginTop: 3,
+  brandTitleSaffronLine: {
+    color: colors.saffron,
+    fontSize: 18,
+    lineHeight: 20,
+    fontWeight: '900',
+    fontStyle: 'italic',
+    letterSpacing: -0.2,
   },
-  dateText: {
-    flex: 1,
-    color: 'rgba(255,255,255,0.92)',
+  brandCourtSub: {
+    color: 'rgba(255,255,255,0.84)',
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: '700',
+    marginTop: 2,
   },
   bellBtn: {
     width: 42,
     height: 42,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255,255,255,0.16)',
+    borderRadius: 21,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.22)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   unreadBadge: {
     position: 'absolute',
-    right: -3,
-    top: -3,
+    right: -2,
+    top: -2,
     minWidth: 18,
     height: 18,
     borderRadius: 9,
     paddingHorizontal: 4,
-    backgroundColor: colors.navy,
+    backgroundColor: colors.red,
     borderWidth: 1.5,
     borderColor: colors.white,
     alignItems: 'center',
@@ -652,46 +849,93 @@ const styles = StyleSheet.create({
     fontSize: 9.5,
     fontWeight: '900',
   },
+  greetingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginTop: 14,
+  },
+  avatarBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: colors.red,
+    borderWidth: 2,
+    borderColor: 'rgba(255,255,255,0.75)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: {
+    color: colors.white,
+    fontSize: 14.5,
+    fontWeight: '900',
+  },
+  greetingText: {
+    color: colors.white,
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  metaDateLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 3,
+  },
+  dateText: {
+    flex: 1,
+    color: 'rgba(255,255,255,0.88)',
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
 
   bodyPad: {
     paddingHorizontal: 16,
   },
 
+  /* Revenue Card */
   revenueCard: {
-    marginTop: -22,
+    marginTop: -24,
     backgroundColor: colors.white,
-    borderRadius: 20,
+    borderRadius: 22,
     padding: 16,
     borderWidth: 1,
     borderColor: colors.border,
-    overflow: 'hidden',
     ...shadow,
   },
   revUpperSection: {
     position: 'relative',
+    paddingBottom: 4,
   },
-  revAccentBox: {
+  revArtBox: {
     position: 'absolute',
-    right: -8,
-    bottom: -8,
-    opacity: 0.95,
+    right: -4,
+    top: 6,
+    opacity: 0.94,
   },
-  revTitleRow: {
+  revArtBoxCompact: {
+    right: -6,
+    top: 10,
+    opacity: 0.88,
+  },
+  revHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 8,
   },
-  revIconPill: {
-    width: 30,
-    height: 30,
-    borderRadius: 9,
-    backgroundColor: colors.red,
+  revRedBadge: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: colors.red,
+    paddingHorizontal: 13,
+    paddingVertical: 6,
+    borderRadius: 999,
+    ...redShadow,
   },
-  revTitle: {
-    color: colors.navy,
-    fontSize: 15,
+  revRedBadgeText: {
+    color: colors.white,
+    fontSize: 12.5,
     fontWeight: '800',
   },
   growthPill: {
@@ -699,25 +943,26 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 2,
     backgroundColor: colors.successSoft,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
     borderRadius: 99,
   },
   growthText: {
     color: colors.success,
-    fontSize: 10.5,
+    fontSize: 11,
     fontWeight: '800',
   },
   revAmount: {
-    color: colors.red,
-    fontSize: 33,
+    color: colors.navy,
+    fontSize: 40,
+    lineHeight: 46,
     fontWeight: '900',
-    letterSpacing: -0.7,
-    marginTop: 6,
+    letterSpacing: -1,
+    marginTop: 10,
   },
   revInfoStack: {
     marginTop: 4,
-    gap: 4,
+    gap: 5,
   },
   revInfoRow: {
     flexDirection: 'row',
@@ -726,53 +971,69 @@ const styles = StyleSheet.create({
   },
   revInfoText: {
     color: colors.navy,
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  revInfoBold: {
-    fontWeight: '800',
-  },
-  revDivider: {
-    height: 1,
-    backgroundColor: colors.border,
-    marginVertical: 12,
-  },
-  revSplitRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  revSplitCell: {
-    flex: 1,
-  },
-  revSplitHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  revSplitLabel: {
-    color: colors.muted,
-    fontSize: 11.5,
+    fontSize: 12.5,
     fontWeight: '600',
   },
-  revSplitValue: {
+  revInfoBold: {
+    fontWeight: '900',
+  },
+
+  revSubRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: 10,
+    marginTop: 12,
+  },
+  revSubCard: {
+    flex: 1,
+    padding: 12,
+    borderRadius: 15,
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  revSubTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  revSubIcon: {
+    width: 24,
+    height: 24,
+    borderRadius: 8,
+    backgroundColor: colors.navy,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  revSubLabel: {
+    flex: 1,
+    color: colors.muted,
+    fontSize: 11,
+    fontWeight: '700',
+    lineHeight: 14,
+  },
+  revSubValue: {
     color: colors.navy,
     fontSize: 18,
     fontWeight: '900',
-    marginTop: 3,
   },
-  revVertRule: {
-    width: 1,
-    height: 32,
-    backgroundColor: colors.border,
-    marginHorizontal: 12,
-  },
-  utilSection: {
-    gap: 7,
+
+  utilBox: {
+    marginTop: 10,
+    padding: 12,
+    borderRadius: 15,
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+    gap: 8,
   },
   utilHead: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 6,
   },
   utilLeft: {
     flexDirection: 'row',
@@ -782,35 +1043,101 @@ const styles = StyleSheet.create({
   utilLabel: {
     color: colors.navy,
     fontSize: 12.5,
+    fontWeight: '800',
+  },
+  utilPctText: {
+    color: colors.red,
+    fontSize: 13,
+    fontWeight: '900',
+  },
+  utilTrack: {
+    height: 9,
+    borderRadius: 99,
+    backgroundColor: '#E2E8F0',
+    overflow: 'hidden',
+  },
+  utilFill: {
+    height: '100%',
+    borderRadius: 99,
+    backgroundColor: colors.red,
+  },
+  utilFootRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  utilFootText: {
+    color: colors.navy,
+    fontSize: 11,
     fontWeight: '700',
   },
-  utilValue: {
-    color: colors.navy,
-    fontSize: 12,
+  utilFootAvail: {
+    color: colors.success,
+    fontSize: 11,
     fontWeight: '800',
   },
 
+  /* Section Headers */
+  accentSectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 20,
+    marginBottom: 10,
+  },
+  accentSectionLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  redAccentBar: {
+    width: 4,
+    height: 18,
+    borderRadius: 2,
+    backgroundColor: colors.red,
+  },
+  accentSectionTitle: {
+    color: colors.navy,
+    fontSize: 16.5,
+    fontWeight: '900',
+    letterSpacing: -0.2,
+  },
+  accentRightRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  accentRightLink: {
+    color: colors.red,
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+
+  /* Quick Actions */
   quickGrid: {
     flexDirection: 'row',
+    alignItems: 'stretch',
     gap: 8,
   },
   quickCard: {
     flex: 1,
-    height: 92,
+    minHeight: 88,
     backgroundColor: colors.white,
-    borderRadius: 16,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: colors.border,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 6,
+    paddingHorizontal: 4,
+    paddingVertical: 9,
     gap: 7,
     ...shadow,
   },
-  quickIconWrap: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
+  quickIconCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     backgroundColor: colors.lightRed,
     alignItems: 'center',
     justifyContent: 'center',
@@ -818,54 +1145,51 @@ const styles = StyleSheet.create({
   quickLabel: {
     color: colors.navy,
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: '800',
     textAlign: 'center',
     lineHeight: 14,
   },
 
+  /* Operations Snapshot */
   snapPrimaryRow: {
     flexDirection: 'row',
+    alignItems: 'stretch',
     gap: 10,
     marginBottom: 10,
   },
   snapWideCard: {
     flex: 1,
     padding: 12,
-    borderRadius: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 9,
-  },
-  snapCircleIcon: {
-    width: 36,
-    height: 36,
     borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
   },
-  snapWideBody: {
-    flex: 1,
-  },
-  snapWideLabel: {
-    color: colors.muted,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  snapWideValRow: {
+  snapWideTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 4,
-    marginTop: 2,
+    gap: 6,
+  },
+  snapCircleIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  snapWideLabel: {
+    color: colors.muted,
+    fontSize: 11.5,
+    fontWeight: '700',
   },
   snapWideVal: {
     color: colors.navy,
-    fontSize: 20,
+    fontSize: 21,
     fontWeight: '900',
   },
   snapPill: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
     borderRadius: 99,
   },
   snapPillText: {
@@ -875,13 +1199,18 @@ const styles = StyleSheet.create({
 
   snapStatusRow: {
     flexDirection: 'row',
+    alignItems: 'stretch',
     gap: 8,
   },
   snapMiniCard: {
     flex: 1,
     paddingVertical: 11,
-    paddingHorizontal: 8,
-    borderRadius: 15,
+    paddingHorizontal: 10,
+    borderRadius: 16,
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  snapMiniTop: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
@@ -895,15 +1224,16 @@ const styles = StyleSheet.create({
   },
   snapMiniLabel: {
     color: colors.muted,
-    fontSize: 10,
-    fontWeight: '600',
+    fontSize: 10.5,
+    fontWeight: '700',
   },
   snapMiniVal: {
     color: colors.navy,
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '900',
   },
 
+  /* Today's Schedule */
   scheduleCard: {
     padding: 14,
     borderRadius: 18,
@@ -991,40 +1321,4 @@ const styles = StyleSheet.create({
     borderColor: colors.redBorder,
   },
   inlineQrText: { color: colors.red, fontSize: 11, fontWeight: '800' },
-  syncStrip: {
-    marginTop: 12,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderWidth: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  syncStripLive: {
-    backgroundColor: '#F0FDF4',
-    borderColor: '#BBF7D0',
-  },
-  syncStripWarn: {
-    backgroundColor: '#FFFBEB',
-    borderColor: '#FDE68A',
-  },
-  syncStripLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    flex: 1,
-  },
-  syncStripText: {
-    color: colors.navy,
-    fontSize: 12,
-    fontWeight: '700',
-    flex: 1,
-  },
-  syncStripAction: {
-    color: colors.red,
-    fontSize: 12,
-    fontWeight: '800',
-  },
 });

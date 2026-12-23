@@ -33,7 +33,7 @@ export default function ConfirmationPage() {
           <div className="card" style={{ padding: 34, textAlign: 'center' }}>
             <h2>No Recent Booking Found</h2>
             <p style={{ color: 'var(--muted)', marginTop: 10, marginBottom: 22 }}>
-              Book a new court slot or check your previous bookings using mobile OTP verification.
+              Book a new court slot or login to check your previous bookings.
             </p>
             <div style={{ display: 'flex', justifyContent: 'center', gap: 12, flexWrap: 'wrap' }}>
               <Link to="/book" className="btn btn-primary">
@@ -63,10 +63,10 @@ export default function ConfirmationPage() {
         >
           {/* Animated Success Banner */}
           <div
+            className="confirm-card-header"
             style={{
               background: 'linear-gradient(125deg, #101D3A 0%, #0F2F3C 100%)',
               color: '#FFFFFF',
-              padding: '36px 28px',
               textAlign: 'center',
             }}
           >
@@ -112,7 +112,7 @@ export default function ConfirmationPage() {
             </p>
           </div>
 
-          <div style={{ padding: '28px 26px' }}>
+          <div className="confirm-card-body">
             <div
               style={{
                 background: 'var(--light-red)',
@@ -213,18 +213,18 @@ export default function ConfirmationPage() {
                 target="_blank"
                 rel="noopener noreferrer"
                 className="btn btn-whatsapp"
-                style={{ flex: 1, minWidth: 210 }}
+                style={{ flex: '1 1 200px' }}
               >
                 <MessageCircle size={18} />
                 WhatsApp Confirmation
               </a>
 
-              <Link to="/my-bookings" className="btn btn-navy" style={{ flex: 1, minWidth: 180 }}>
+              <Link to="/my-bookings" className="btn btn-navy" style={{ flex: '1 1 180px' }}>
                 <Ticket size={18} />
                 View My Bookings
               </Link>
 
-              <Link to="/book" className="btn btn-outline">
+              <Link to="/book" className="btn btn-outline" style={{ flex: '1 1 150px' }}>
                 Book Another Slot
               </Link>
             </div>

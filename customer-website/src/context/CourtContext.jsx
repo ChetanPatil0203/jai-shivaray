@@ -11,7 +11,7 @@ const DEFAULT_COURT_INFO = {
   slotDuration: '1 Hour',
   pricePerHour: 300,
   address: 'Service Road, beside Jain Mandir and behind Gujral Petrol Pump, Dadawadi, Jalgaon',
-  contactPhone: '98765 10001',
+  contactPhone: '8956320427',
   upiId: 'jaishivaray@upi',
   paymentMode: 'Pay at Court (Cash / Online QR)',
 };

@@ -30,7 +30,7 @@ export default function App() {
             },
           }}
         >
-          <StatusBar style="light" backgroundColor={colors.red} />
+          <StatusBar style="light" backgroundColor={colors.navyDeep} />
           <RootNavigator />
         </NavigationContainer>
       </AppProvider>

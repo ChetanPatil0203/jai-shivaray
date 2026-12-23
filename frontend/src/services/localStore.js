@@ -13,7 +13,7 @@ export function isRemoteToken(token) {
 
 const DEFAULT_AUTH = {
   username: 'jskclub',
-  phone: '9876510001',
+  phone: '8956320427',
   password: 'shivaray123',
   resetOtp: null,
 };

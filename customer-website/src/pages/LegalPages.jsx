@@ -29,7 +29,7 @@ export function PrivacyPolicyPage() {
               <p style={{ color: 'var(--muted)', marginTop: 6 }}>
                 When you reserve a badminton slot, we collect your Full Name, 10-digit Mobile
                 Number, and optional Email address solely to confirm your court slot, prevent double
-                bookings, and let you access your bookings via mobile OTP verification.
+                bookings, and let you access your bookings through your password-protected account.
               </p>
             </div>
             <div>
@@ -114,7 +114,7 @@ export function TermsPage() {
               <h3>4. Cancellations</h3>
               <p style={{ color: 'var(--muted)', marginTop: 6 }}>
                 Upcoming slots can be cancelled anytime before the slot start time from the My
-                Bookings page after mobile OTP verification so other players can book the freed
+                Bookings page after logging into your account so other players can book the freed
                 hour.
               </p>
             </div>

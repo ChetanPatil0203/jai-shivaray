@@ -116,6 +116,9 @@ function CustomTabBar({ state, descriptors, navigation, unreadCount, bottomPad }
             </View>
             <Text
               numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.76}
+              maxFontSizeMultiplier={1.12}
               style={{
                 color: tint,
                 fontSize: 10.5,

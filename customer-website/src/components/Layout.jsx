@@ -1,23 +1,43 @@
 import React, { useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { CalendarCheck2, LogIn, LogOut, MapPin, Menu, Phone, Ticket, UserRound, X } from 'lucide-react';
+import {
+  CalendarCheck2,
+  CalendarDays,
+  Facebook,
+  Home,
+  Image as ImageIcon,
+  Info,
+  Instagram,
+  LogIn,
+  LogOut,
+  MapPin,
+  Menu,
+  Phone,
+  Ticket,
+  UserRound,
+  X,
+} from 'lucide-react';
 import courtLogo from '../assets/court-logo.png';
 import { useCourt } from '../context/CourtContext';
+import { SOCIAL_LINKS } from '../data/courtData';
 
 const NAV_ITEMS = [
-  { to: '/', label: 'Home' },
-  { to: '/book', label: 'Book a Slot' },
-  { to: '/my-bookings', label: 'My Bookings' },
-  { to: '/gallery', label: 'Gallery' },
-  { to: '/about', label: 'About Us' },
-  { to: '/contact', label: 'Contact' },
+  { to: '/', label: 'Home', icon: Home },
+  { to: '/book', label: 'Book a Slot', icon: CalendarDays },
+  { to: '/my-bookings', label: 'My Bookings', icon: Ticket },
+  { to: '/gallery', label: 'Gallery', icon: ImageIcon },
+  { to: '/about', label: 'About Us', icon: Info },
+  { to: '/contact', label: 'Contact', icon: Phone },
 ];
 
 export default function Layout({ children }) {
   const { courtInfo, customerSession, logoutCustomer } = useCourt();
   const [menuOpen, setMenuOpen] = useState(false);
   const location = useLocation();
+  const hasHeroHeader = ['/', '/book', '/my-bookings', '/gallery', '/about', '/contact'].includes(
+    location.pathname,
+  );
 
   React.useEffect(() => {
     setMenuOpen(false);
@@ -31,53 +51,68 @@ export default function Layout({ children }) {
 
   return (
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
-      <header className="site-header">
-        <div className="container nav-inner">
-          <Link to="/" className="brand-link">
-            <img src={courtLogo} alt="Jai Shivaray Kelivanam Badminton Court Logo" className="brand-logo" />
-            <div className="brand-text-col">
-              <span className="brand-title">Jai Shivaray Kelivanam</span>
-              <span className="brand-sub">Badminton Court · Jalgaon</span>
-            </div>
-          </Link>
-
-          <nav className="nav-links" aria-label="Primary Navigation">
-            {NAV_ITEMS.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.to === '/'}
-                className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
-              >
-                {item.label}
-              </NavLink>
-            ))}
-          </nav>
-
-          <div className="nav-actions">
-            {isLoggedIn ? (
-              <Link to="/my-bookings" className="btn btn-outline btn-sm desktop-only">
-                <UserRound size={15} />
-                {displayName}
-              </Link>
-            ) : (
-              <Link to="/login" className="btn btn-outline btn-sm desktop-only">
-                <LogIn size={15} />
-                Login
-              </Link>
-            )}
-            <Link to="/book" className="btn btn-primary btn-sm">
-              <CalendarCheck2 size={16} />
-              Book Slot
+      <header className={`site-header${hasHeroHeader ? ' header-floating-home' : ''}`}>
+        <div className="container">
+          <div className="floating-nav-shell">
+            <Link to="/" className="brand-link">
+              <img
+                src={courtLogo}
+                alt="Jai Shivaray Kelivanam Badminton Court Logo"
+                className="brand-logo"
+              />
+              <div className="brand-text-col">
+                <span className="brand-title">
+                  Jai Shivaray <span style={{ color: 'var(--red)' }}>Kelivanam</span>
+                </span>
+                <span className="brand-sub">Badminton Court</span>
+              </div>
             </Link>
-            <button
-              type="button"
-              className="mobile-menu-btn"
-              onClick={() => setMenuOpen((v) => !v)}
-              aria-label={menuOpen ? 'Close menu' : 'Open menu'}
-            >
-              {menuOpen ? <X size={20} /> : <Menu size={20} />}
-            </button>
+
+            <nav className="nav-links" aria-label="Primary Navigation">
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    end={item.to === '/'}
+                    className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
+                  >
+                    <Icon size={15} className="nav-item-icon" />
+                    <span>{item.label}</span>
+                  </NavLink>
+                );
+              })}
+            </nav>
+
+            <div className="nav-actions">
+              <span className="nav-divider desktop-only" aria-hidden="true" />
+              {isLoggedIn ? (
+                <Link to="/my-bookings" className="nav-login-link desktop-only">
+                  <UserRound size={15} />
+                  <span>{displayName}</span>
+                </Link>
+              ) : (
+                <Link to="/login" className="nav-login-link desktop-only">
+                  <LogIn size={15} />
+                  <span>Login</span>
+                </Link>
+              )}
+              <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}>
+                <Link to="/book" className="btn btn-primary btn-sm nav-book-pill">
+                  <CalendarCheck2 size={15} />
+                  <span>Book Slot</span>
+                </Link>
+              </motion.div>
+              <button
+                type="button"
+                className="mobile-menu-btn"
+                onClick={() => setMenuOpen((v) => !v)}
+                aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+              >
+                {menuOpen ? <X size={20} /> : <Menu size={20} />}
+              </button>
+            </div>
           </div>
         </div>
 
@@ -91,16 +126,20 @@ export default function Layout({ children }) {
               className="mobile-drawer open"
               style={{ overflow: 'hidden' }}
             >
-              {NAV_ITEMS.map((item) => (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  end={item.to === '/'}
-                  className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
-                >
-                  {item.label}
-                </NavLink>
-              ))}
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    end={item.to === '/'}
+                    className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
+                  >
+                    <Icon size={15} />
+                    <span>{item.label}</span>
+                  </NavLink>
+                );
+              })}
               {isLoggedIn ? (
                 <button
                   type="button"
@@ -114,7 +153,7 @@ export default function Layout({ children }) {
               ) : (
                 <Link to="/login" className="btn btn-navy btn-sm" style={{ marginTop: 6 }}>
                   <LogIn size={15} />
-                  Customer Login (OTP)
+                  Customer Login
                 </Link>
               )}
             </motion.div>
@@ -206,6 +245,26 @@ export default function Layout({ children }) {
                   <Ticket size={15} />
                   Manage My Bookings
                 </Link>
+                <div style={{ display: 'flex', gap: 10, marginTop: 4 }}>
+                  <a
+                    href={SOCIAL_LINKS.instagram}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="social-pill-btn social-ig"
+                    aria-label="Instagram"
+                  >
+                    <Instagram size={17} strokeWidth={2.2} />
+                  </a>
+                  <a
+                    href={SOCIAL_LINKS.facebook}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="social-pill-btn social-fb"
+                    aria-label="Facebook"
+                  >
+                    <Facebook size={17} strokeWidth={2.2} />
+                  </a>
+                </div>
               </div>
             </div>
           </div>

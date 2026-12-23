@@ -7,6 +7,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -24,6 +25,10 @@ export function Screen({
   edges = ['top'],
   header,
 }) {
+  const { width } = useWindowDimensions();
+  const horizontalPad = width < 365 ? 12 : 16;
+  const tabletMaxWidth = width >= 640 ? 680 : undefined;
+
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: topColor }, style]} edges={edges}>
       <View style={styles.bodyWrap}>
@@ -32,12 +37,34 @@ export function Screen({
           <ScrollView
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
-            contentContainerStyle={[styles.scrollContent, contentStyle]}
+            contentContainerStyle={[
+              styles.scrollContent,
+              {
+                paddingHorizontal: horizontalPad,
+                maxWidth: tabletMaxWidth,
+                width: '100%',
+                alignSelf: 'center',
+              },
+              contentStyle,
+            ]}
           >
             {children}
           </ScrollView>
         ) : (
-          <View style={[styles.fixedContent, contentStyle]}>{children}</View>
+          <View
+            style={[
+              styles.fixedContent,
+              {
+                paddingHorizontal: horizontalPad,
+                maxWidth: tabletMaxWidth,
+                width: '100%',
+                alignSelf: 'center',
+              },
+              contentStyle,
+            ]}
+          >
+            {children}
+          </View>
         )}
       </View>
     </SafeAreaView>
@@ -74,7 +101,12 @@ export function RedHeader({
           </Pressable>
         ) : null}
         <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle} numberOfLines={1}>
+          <Text
+            style={styles.headerTitle}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.82}
+          >
             {title}
           </Text>
           {subtitle ? (
@@ -249,7 +281,13 @@ export function Button({
       ) : (
         <>
           {Icon ? <Icon size={small ? 15 : 18} color={palette.fg} strokeWidth={2.3} /> : null}
-          <Text style={[styles.buttonText, small && styles.buttonTextSmall, { color: palette.fg }, textStyle]}>
+          <Text
+            maxFontSizeMultiplier={1.2}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.82}
+            style={[styles.buttonText, small && styles.buttonTextSmall, { color: palette.fg }, textStyle]}
+          >
             {title}
           </Text>
         </>
@@ -324,10 +362,18 @@ export function Chip({ label, count, active, onPress, style }) {
         style,
       ]}
     >
-      <Text style={[styles.chipText, active && styles.chipTextActive]}>{label}</Text>
+      <Text
+        maxFontSizeMultiplier={1.2}
+        numberOfLines={1}
+        style={[styles.chipText, active && styles.chipTextActive]}
+      >
+        {label}
+      </Text>
       {typeof count === 'number' ? (
         <View style={[styles.chipCount, active && styles.chipCountActive]}>
-          <Text style={[styles.chipCountText, active && { color: colors.red }]}>{count}</Text>
+          <Text maxFontSizeMultiplier={1.15} style={[styles.chipCountText, active && { color: colors.red }]}>
+            {count}
+          </Text>
         </View>
       ) : null}
     </Pressable>
@@ -362,7 +408,9 @@ export function Badge({ value, style }) {
         style,
       ]}
     >
-      <Text style={[styles.badgeText, { color: palette[1] }]}>{value}</Text>
+      <Text maxFontSizeMultiplier={1.2} numberOfLines={1} style={[styles.badgeText, { color: palette[1] }]}>
+        {value}
+      </Text>
     </View>
   );
 }
@@ -673,12 +721,13 @@ const styles = StyleSheet.create({
   },
 
   searchBox: {
-    height: 48,
+    minHeight: 46,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     borderRadius: 14,
     paddingHorizontal: 14,
+    paddingVertical: 4,
     backgroundColor: colors.white,
     borderWidth: 1,
     borderColor: colors.border,
@@ -689,6 +738,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: colors.navy,
     fontWeight: '600',
+    paddingVertical: 6,
   },
   clearBtn: {
     width: 24,
@@ -700,8 +750,9 @@ const styles = StyleSheet.create({
   },
 
   chip: {
-    height: 36,
+    minHeight: 36,
     paddingHorizontal: 14,
+    paddingVertical: 6,
     borderRadius: radius.pill,
     flexDirection: 'row',
     alignItems: 'center',
@@ -828,7 +879,9 @@ const styles = StyleSheet.create({
   chartCol: { flex: 1, alignItems: 'center', gap: 6 },
   chartTopVal: { fontSize: 9.5, fontWeight: '700', color: colors.muted },
   chartTrack: {
-    width: 22,
+    width: '68%',
+    minWidth: 14,
+    maxWidth: 24,
     height: 108,
     borderRadius: 9,
     backgroundColor: colors.surfaceAlt,

@@ -11,11 +11,11 @@ async function seedIfEmpty(pool) {
       `INSERT INTO admins (name, username, initials, role, phone, email, password_hash, since_label)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        'Ajay Shinde',
+        'Chetan Mangal Patil',
         'jskclub',
-        'AS',
+        'CM',
         'Court Administrator',
-        '98765 10001',
+        '8956320427',
         'admin@jaishivaray.in',
         hash,
         sinceLabel,

@@ -270,16 +270,16 @@ async function createCustomerBooking({
       }
       customerId = `C-${maxCust + 1}`;
       await conn.query(
-        `INSERT INTO customers (id, name, phone, bookings_count, total_spent, last_visit, favorite_slot, tier)
-         VALUES (?, ?, ?, 1, 0, ?, ?, 'New')`,
-        [customerId, cleanName, digits, dateKey, matchedSlot.time],
+        `INSERT INTO customers (id, name, phone, email, password_hash, bookings_count, total_spent, last_visit, favorite_slot, tier)
+         VALUES (?, ?, ?, ?, NULL, 1, 0, ?, ?, 'New')`,
+        [customerId, cleanName, digits, cleanEmail || null, dateKey, matchedSlot.time],
       );
     } else {
       await conn.query(
         `UPDATE customers
-         SET name = ?, bookings_count = bookings_count + 1, last_visit = ?
+         SET name = ?, email = COALESCE(?, email), bookings_count = bookings_count + 1, last_visit = ?
          WHERE id = ?`,
-        [cleanName, dateKey, customerId],
+        [cleanName, cleanEmail || null, dateKey, customerId],
       );
     }
 
@@ -435,6 +435,152 @@ async function registerCustomerWithOtp({ name, phone, otp, challengeToken }) {
     phone: digits,
     name: cleanName,
     token: verified.token,
+  };
+}
+
+async function loginCustomerWithPassword({ phone, password }) {
+  const digits = normalizeTenDigitPhone(phone);
+  const rawPassword = String(password || '');
+  if (digits.length !== 10) {
+    throw new AppError(400, 'Please enter a valid 10-digit mobile number.');
+  }
+  if (rawPassword.length < 6) {
+    throw new AppError(400, 'Please enter your password (minimum 6 characters).');
+  }
+
+  const [custRows] = await pool.query('SELECT id, name, phone, email, password_hash FROM customers');
+  const existing = custRows.find((c) => normalizeTenDigitPhone(c.phone) === digits);
+  if (!existing) {
+    throw new AppError(401, 'No account found with this mobile number. Please create an account.');
+  }
+  if (!existing.password_hash) {
+    throw new AppError(
+      401,
+      'Password is not set for this mobile number yet. Use Forgot Password or Create Account to set your password.',
+    );
+  }
+
+  const valid = await bcrypt.compare(rawPassword, existing.password_hash);
+  if (!valid) {
+    throw new AppError(401, 'Incorrect mobile number or password.');
+  }
+
+  return {
+    verified: true,
+    phone: digits,
+    name: existing.name || '',
+    email: existing.email || '',
+    token: signCustomerToken(digits),
+  };
+}
+
+async function registerCustomerWithPassword({ name, phone, email, password }) {
+  const cleanName = String(name || '').trim();
+  const cleanEmail = String(email || '').trim();
+  const rawPassword = String(password || '');
+  const digits = normalizeTenDigitPhone(phone);
+
+  if (cleanName.length < 2) {
+    throw new AppError(400, 'Please enter your full name (minimum 2 characters).');
+  }
+  if (digits.length !== 10) {
+    throw new AppError(400, 'Please enter a valid 10-digit mobile number.');
+  }
+  if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new AppError(400, 'Please enter a valid email address or leave it blank.');
+  }
+  if (rawPassword.length < 6) {
+    throw new AppError(400, 'Password must be at least 6 characters long.');
+  }
+
+  const passwordHash = await bcrypt.hash(rawPassword, 10);
+  const { dateKey: todayKey } = getIstNow();
+  const conn = await pool.getConnection();
+
+  try {
+    await conn.beginTransaction();
+    const [allCustomers] = await conn.query('SELECT * FROM customers FOR UPDATE');
+    const existing = allCustomers.find((c) => normalizeTenDigitPhone(c.phone) === digits);
+
+    if (existing && existing.password_hash) {
+      await conn.rollback();
+      throw new AppError(
+        409,
+        'An account with this mobile number already exists. Please login with your password.',
+      );
+    }
+
+    if (!existing) {
+      let maxCust = 208;
+      for (const c of allCustomers) {
+        const n = Number(String(c.id).replace(/\D/g, ''));
+        if (!Number.isNaN(n) && n > maxCust) maxCust = n;
+      }
+      const customerId = `C-${maxCust + 1}`;
+      await conn.query(
+        `INSERT INTO customers (id, name, phone, email, password_hash, bookings_count, total_spent, last_visit, favorite_slot, tier)
+         VALUES (?, ?, ?, ?, ?, 0, 0, ?, '6:00 – 7:00 PM', 'New')`,
+        [customerId, cleanName, digits, cleanEmail || null, passwordHash, todayKey],
+      );
+    } else {
+      await conn.query(
+        'UPDATE customers SET name = ?, email = COALESCE(?, email), password_hash = ? WHERE id = ?',
+        [cleanName, cleanEmail || null, passwordHash, existing.id],
+      );
+    }
+
+    await conn.commit();
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+
+  return {
+    registered: true,
+    phone: digits,
+    name: cleanName,
+    email: cleanEmail,
+    token: signCustomerToken(digits),
+  };
+}
+
+async function resetCustomerPassword({ phone, name, newPassword }) {
+  const digits = normalizeTenDigitPhone(phone);
+  const cleanName = String(name || '').trim().toLowerCase();
+  const rawPassword = String(newPassword || '');
+  if (digits.length !== 10) {
+    throw new AppError(400, 'Please enter a valid 10-digit mobile number.');
+  }
+  if (cleanName.length < 2) {
+    throw new AppError(400, 'Please enter your registered full name to verify your account.');
+  }
+  if (rawPassword.length < 6) {
+    throw new AppError(400, 'New password must be at least 6 characters long.');
+  }
+
+  const [custRows] = await pool.query('SELECT id, name, phone, email FROM customers');
+  const existing = custRows.find((c) => normalizeTenDigitPhone(c.phone) === digits);
+  if (!existing) {
+    throw new AppError(404, 'No account found for this mobile number. Please create an account.');
+  }
+  if (String(existing.name || '').trim().toLowerCase() !== cleanName) {
+    throw new AppError(
+      403,
+      'Full name does not match our records for this mobile number. Please contact the court desk if you need help.',
+    );
+  }
+
+  const passwordHash = await bcrypt.hash(rawPassword, 10);
+  await pool.query('UPDATE customers SET password_hash = ? WHERE id = ?', [passwordHash, existing.id]);
+
+  return {
+    reset: true,
+    phone: digits,
+    name: existing.name || '',
+    email: existing.email || '',
+    token: signCustomerToken(digits),
   };
 }
 
@@ -645,6 +791,9 @@ module.exports = {
   requestCustomerOtp,
   verifyCustomerOtp,
   registerCustomerWithOtp,
+  loginCustomerWithPassword,
+  registerCustomerWithPassword,
+  resetCustomerPassword,
   getCustomerBookings,
   cancelCustomerBooking,
   rescheduleCustomerBooking,

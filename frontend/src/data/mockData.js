@@ -27,12 +27,12 @@ export const DEFAULT_COURT_SETTINGS = {
 };
 
 export const DEFAULT_ADMIN_PROFILE = {
-  name: 'Chetan Patil',
+  name: 'Chetan Mangal Patil',
   username: 'jskclub',
-  initials: 'AS',
+  initials: 'CM',
   role: 'Court Administrator',
   phone: '8956320427',
-  email: 'admid@jaishivaray.in',
+  email: 'admin@jaishivaray.in',
   since: getCurrentMonthYear(),
 };
 

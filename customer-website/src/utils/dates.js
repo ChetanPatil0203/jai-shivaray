@@ -57,7 +57,7 @@ export function formatShortChip(dateKey) {
 }
 
 export function buildWhatsAppBookingUrl(phoneRaw, booking, courtInfo) {
-  const digits = String(phoneRaw || '9876510001').replace(/\D/g, '');
+  const digits = String(phoneRaw || '8956320427').replace(/\D/g, '');
   const waNumber = digits.length === 10 ? `91${digits}` : digits;
   const text = [
     `*Jai Shivaray Kelivanam Badminton Court*`,

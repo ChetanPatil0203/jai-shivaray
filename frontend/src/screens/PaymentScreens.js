@@ -577,7 +577,7 @@ export function PaymentDetailsScreen({ route, navigation }) {
             label={val === 'Paid' ? 'Paid (Received)' : 'Unpaid (Pending)'}
             active={status === val}
             onPress={() => setStatus(val)}
-            style={{ flex: 1, justifyContent: 'center', height: 42 }}
+            style={{ flex: 1, justifyContent: 'center', minHeight: 42 }}
           />
         ))}
       </View>

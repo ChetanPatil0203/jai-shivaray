@@ -34,6 +34,21 @@ exports.registerCustomerWithOtp = asyncHandler(async (req, res) => {
   res.status(201).json(result);
 });
 
+exports.loginCustomerWithPassword = asyncHandler(async (req, res) => {
+  const result = await publicService.loginCustomerWithPassword(req.body || {});
+  res.json(result);
+});
+
+exports.registerCustomerWithPassword = asyncHandler(async (req, res) => {
+  const result = await publicService.registerCustomerWithPassword(req.body || {});
+  res.status(201).json(result);
+});
+
+exports.resetCustomerPassword = asyncHandler(async (req, res) => {
+  const result = await publicService.resetCustomerPassword(req.body || {});
+  res.json(result);
+});
+
 exports.getCustomerBookings = asyncHandler(async (req, res) => {
   const result = await publicService.getCustomerBookings(req.customer.phoneDigits);
   res.json(result);

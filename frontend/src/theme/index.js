@@ -9,12 +9,15 @@ export const colors = {
   redBorder: '#F9CDD0',
 
   // Dark Navy & Neutrals
-  navy: '#14213D',
+  navy: '#101D3A',
+  navyDeep: '#071329',
   navySoft: '#1E2D4F',
+  saffron: '#FF9F1C',
+  saffronSoft: '#FFF5E6',
   white: '#FFFFFF',
-  background: '#F5F6FA',
+  background: '#F4F6FB',
   surfaceAlt: '#EEF1F6',
-  text: '#14213D',
+  text: '#101D3A',
   muted: '#64748B',
   subtle: '#94A3B8',
   border: '#E5E9F2',

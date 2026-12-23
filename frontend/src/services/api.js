@@ -89,7 +89,7 @@ export function setAuthToken(token) {
   }
 }
 
-async function request(path, { method = 'GET', body, auth = true, timeoutMs = 35000 } = {}) {
+async function request(path, { method = 'GET', body, auth = true, timeoutMs = 55000 } = {}) {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
 
@@ -121,8 +121,8 @@ async function request(path, { method = 'GET', body, auth = true, timeoutMs = 35
 }
 
 export const api = {
-  health: () => request('/health', { auth: false, timeoutMs: 45000 }),
-  sync: (payload) => request('/sync', { method: 'POST', body: payload, timeoutMs: 45000 }),
+  health: () => request('/health', { auth: false, timeoutMs: 55000 }),
+  sync: (payload) => request('/sync', { method: 'POST', body: payload, timeoutMs: 55000 }),
   login: (usernameOrPhone, password) =>
     request('/auth/login', {
       method: 'POST',

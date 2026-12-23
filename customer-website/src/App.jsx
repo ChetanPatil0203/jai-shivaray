@@ -14,8 +14,8 @@ import AboutPage from './pages/AboutPage';
 import ContactPage from './pages/ContactPage';
 import { PrivacyPolicyPage, TermsPage } from './pages/LegalPages';
 import {
+  CustomerForgotPasswordPage,
   CustomerLoginPage,
-  CustomerOtpHelpPage,
   CustomerRegisterPage,
 } from './pages/AuthPages';
 
@@ -47,7 +47,7 @@ export default function App() {
               <Route path="/" element={<HomePage />} />
               <Route path="/login" element={<CustomerLoginPage />} />
               <Route path="/register" element={<CustomerRegisterPage />} />
-              <Route path="/forgot-password" element={<CustomerOtpHelpPage />} />
+              <Route path="/forgot-password" element={<CustomerForgotPasswordPage />} />
               <Route path="/book" element={<BookSlotPage />} />
               <Route path="/checkout" element={<CustomerDetailsPage />} />
               <Route path="/confirmation" element={<ConfirmationPage />} />

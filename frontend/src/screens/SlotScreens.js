@@ -309,6 +309,10 @@ export function SlotsScreen({ navigation, route }) {
                     >
                       <View style={styles.slotTop}>
                         <Text
+                          numberOfLines={1}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.74}
+                          maxFontSizeMultiplier={1.15}
                           style={[
                             styles.slotTime,
                             {
@@ -317,6 +321,7 @@ export function SlotsScreen({ navigation, route }) {
                                 : isBlocked
                                   ? '#B45309'
                                   : colors.success,
+                              flexShrink: 1,
                             },
                           ]}
                         >
@@ -647,48 +652,58 @@ export function CalendarScreen({ navigation }) {
       <Card style={styles.calendarCard}>
         <View style={styles.weekHeader}>
           {['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'].map((d) => (
-            <Text key={d} style={styles.weekHeaderText}>
+            <Text key={d} style={styles.weekHeaderText} maxFontSizeMultiplier={1.15}>
               {d}
             </Text>
           ))}
         </View>
-        <View style={styles.calendarGrid}>
-          {Array.from({ length: currentMonth.totalCells }, (_, i) => i - currentMonth.firstDowMon + 1).map((day, idx) => {
-            const valid = day >= 1 && day <= currentMonth.daysInMonth;
-            const active = valid && day === selectedDay;
-            const cellDateKey = valid ? makeDateKey(currentMonth.year, currentMonth.month, day) : null;
-            const relSlots = cellDateKey ? getSlotsForDate(cellDateKey) : null;
-            const relBooked = relSlots ? relSlots.filter((s) => s.status === 'Booked').length : 0;
-            const relBlocked = relSlots ? relSlots.filter((s) => s.status === 'Blocked').length : 0;
-            const dotColor =
-              relBooked > 0 ? colors.red : relBlocked > 0 ? colors.warning : colors.success;
-            return (
-              <Pressable
-                key={idx}
-                disabled={!valid}
-                onPress={() => setSelectedDay(day)}
-                style={[styles.calDayCell, active && styles.calDayActive]}
-              >
-                <Text
-                  style={[
-                    styles.calDayNum,
-                    active && { color: colors.white },
-                    !valid && { opacity: 0 },
-                  ]}
-                >
-                  {valid ? day : ''}
-                </Text>
-                {valid ? (
-                  <View
-                    style={[
-                      styles.calDot,
-                      { backgroundColor: active ? colors.white : dotColor },
-                    ]}
-                  />
-                ) : null}
-              </Pressable>
-            );
-          })}
+        <View style={styles.calendarRows}>
+          {Array.from(
+            { length: Math.ceil(currentMonth.totalCells / 7) },
+            (_, rowIdx) => (
+              <View key={rowIdx} style={styles.calendarWeekRow}>
+                {Array.from({ length: 7 }, (__, colIdx) => {
+                  const i = rowIdx * 7 + colIdx;
+                  const day = i - currentMonth.firstDowMon + 1;
+                  const valid = day >= 1 && day <= currentMonth.daysInMonth;
+                  const active = valid && day === selectedDay;
+                  const cellDateKey = valid ? makeDateKey(currentMonth.year, currentMonth.month, day) : null;
+                  const relSlots = cellDateKey ? getSlotsForDate(cellDateKey) : null;
+                  const relBooked = relSlots ? relSlots.filter((s) => s.status === 'Booked').length : 0;
+                  const relBlocked = relSlots ? relSlots.filter((s) => s.status === 'Blocked').length : 0;
+                  const dotColor =
+                    relBooked > 0 ? colors.red : relBlocked > 0 ? colors.warning : colors.success;
+                  return (
+                    <Pressable
+                      key={colIdx}
+                      disabled={!valid}
+                      onPress={() => setSelectedDay(day)}
+                      style={[styles.calDayCell, active && styles.calDayActive]}
+                    >
+                      <Text
+                        maxFontSizeMultiplier={1.15}
+                        style={[
+                          styles.calDayNum,
+                          active && { color: colors.white },
+                          !valid && { opacity: 0 },
+                        ]}
+                      >
+                        {valid ? day : ''}
+                      </Text>
+                      {valid ? (
+                        <View
+                          style={[
+                            styles.calDot,
+                            { backgroundColor: active ? colors.white : dotColor },
+                          ]}
+                        />
+                      ) : null}
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ),
+          )}
         </View>
       </Card>
 
@@ -907,6 +922,10 @@ export function BlockSlotScreen({ navigation, route }) {
               ]}
             >
               <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.74}
+                maxFontSizeMultiplier={1.15}
                 style={[
                   styles.pickTime,
                   isBooked && { color: colors.subtle },
@@ -1065,9 +1084,9 @@ const styles = StyleSheet.create({
   },
   slotGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10 },
   slotBox: {
-    width: '48.5%',
+    width: '48.2%',
     borderRadius: 15,
-    padding: 13,
+    padding: 12,
     borderWidth: 1,
   },
   slotAvailable: {
@@ -1109,7 +1128,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: 20,
   },
-  modalCard: { padding: 20, borderRadius: 22 },
+  modalCard: { padding: 20, borderRadius: 22, maxHeight: '88%' },
   modalTitle: { color: colors.navy, fontSize: 17, fontWeight: '900', textAlign: 'center' },
   modalSub: { color: colors.muted, fontSize: 13, textAlign: 'center', marginTop: 4 },
   orRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginVertical: 16 },
@@ -1127,16 +1146,17 @@ const styles = StyleSheet.create({
   calendarCard: { padding: 12 },
   weekHeader: { flexDirection: 'row', marginBottom: 8 },
   weekHeaderText: {
-    width: '14.28%',
+    flex: 1,
     textAlign: 'center',
     color: colors.muted,
     fontSize: 10,
     fontWeight: '800',
   },
-  calendarGrid: { flexDirection: 'row', flexWrap: 'wrap' },
+  calendarRows: { gap: 2 },
+  calendarWeekRow: { flexDirection: 'row' },
   calDayCell: {
-    width: '14.28%',
-    height: 48,
+    flex: 1,
+    height: 46,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 12,
@@ -1164,7 +1184,7 @@ const styles = StyleSheet.create({
 
   fieldLabel: { color: colors.navy, fontSize: 13, fontWeight: '800', marginTop: 14, marginBottom: 8 },
   pickSlot: {
-    width: '48.5%',
+    width: '48.2%',
     borderRadius: 14,
     padding: 12,
     backgroundColor: colors.white,

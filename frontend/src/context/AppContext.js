@@ -97,8 +97,6 @@ export function AppProvider({ children }) {
     if (!silent) setSyncing(true);
 
     try {
-      await api.health();
-
       let token = getAuthToken();
       if (!isRemoteToken(token)) {
         const creds = await getOfflineCredentials();
@@ -110,6 +108,12 @@ export function AppProvider({ children }) {
       }
 
       const snap = latestStateRef.current;
+      const needsPush =
+        Boolean(snap.pendingSync) ||
+        snap.deletedBlocks.length > 0 ||
+        snap.deletedMembershipIds.length > 0 ||
+        snap.deletedExpenseIds.length > 0;
+
       const syncBody = {
         hasLocalEdits: Boolean(snap.pendingSync),
         adminProfile: snap.adminProfile,
@@ -127,16 +131,18 @@ export function AppProvider({ children }) {
         deletedExpenseIds: snap.deletedExpenseIds,
       };
 
+      const fetchServerState = () => (needsPush ? api.sync(syncBody) : api.bootstrap());
+
       let res;
       try {
-        res = await api.sync(syncBody);
+        res = await fetchServerState();
       } catch (err) {
         if (err?.status === 401) {
           const creds = await getOfflineCredentials();
           const loginRes = await api.login(creds.username || creds.phone, creds.password);
           if (loginRes?.token) {
             setAuthToken(loginRes.token);
-            res = await api.sync(syncBody);
+            res = await fetchServerState();
           }
         } else {
           throw err;
@@ -249,7 +255,7 @@ export function AppProvider({ children }) {
       if (AppState.currentState === 'active' && hydratedRef.current && getAuthToken()) {
         syncWithBackend({ silent: true });
       }
-    }, 8000);
+    }, 20000);
     return () => clearInterval(poll);
   }, [authReady, syncWithBackend]);
 
@@ -367,15 +373,14 @@ export function AppProvider({ children }) {
       const amount = baseFee + addonsTotal;
       const isPaid = data.payment === 'Paid';
 
-      // Online-First for Multi-Staff: attempt live central MySQL booking first to prevent double-booking
+      // Online-First for Multi-Staff: attempt direct MySQL booking in 1 fast round-trip
       try {
-        await api.health();
         if (!isRemoteToken(getAuthToken())) {
           const creds = await getOfflineCredentials();
           const loginRes = await api.login(creds.username || creds.phone, creds.password);
           if (loginRes?.token) setAuthToken(loginRes.token);
         }
-        const res = await api.createBookings({
+        const bookingPayload = {
           customer: cleanName,
           phone: cleanPhone,
           dates: targetDates,
@@ -387,8 +392,38 @@ export function AppProvider({ children }) {
           courtFee: baseFee,
           addons: cleanAddons,
           amount,
-        });
-        await syncWithBackend({ silent: true });
+        };
+        let res;
+        try {
+          res = await api.createBookings(bookingPayload);
+        } catch (innerErr) {
+          if (innerErr?.status === 401) {
+            const creds = await getOfflineCredentials();
+            const loginRes = await api.login(creds.username || creds.phone, creds.password);
+            if (loginRes?.token) {
+              setAuthToken(loginRes.token);
+              res = await api.createBookings(bookingPayload);
+            } else {
+              throw innerErr;
+            }
+          } else {
+            throw innerErr;
+          }
+        }
+        if (Array.isArray(res?.createdBookings) && res.createdBookings.length) {
+          setBookings((current) => {
+            const existingIds = new Set(current.map((b) => b.id));
+            const fresh = res.createdBookings.filter((b) => !existingIds.has(b.id));
+            return [...fresh, ...current];
+          });
+        }
+        setBackendConnected(true);
+        setPendingSync(false);
+        setLastSyncedAt(
+          new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+        );
+        // Refresh full server stats cleanly in background without blocking the UI transition
+        syncWithBackend({ silent: true });
         return res;
       } catch (err) {
         if (err?.status && err.status < 500) {

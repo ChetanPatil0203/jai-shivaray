@@ -10,6 +10,20 @@ const { getBootstrapData } = require('./bootstrapService');
 
 async function syncFromDevice(adminId, payload = {}) {
   const hasLocalEdits = Boolean(payload.hasLocalEdits);
+  const deletedBlocks = Array.isArray(payload.deletedBlocks) ? payload.deletedBlocks : [];
+  const deletedMembershipIds = Array.isArray(payload.deletedMembershipIds) ? payload.deletedMembershipIds : [];
+  const deletedExpenseIds = Array.isArray(payload.deletedExpenseIds) ? payload.deletedExpenseIds : [];
+
+  if (
+    !hasLocalEdits &&
+    deletedBlocks.length === 0 &&
+    deletedMembershipIds.length === 0 &&
+    deletedExpenseIds.length === 0
+  ) {
+    const fresh = await getBootstrapData(adminId);
+    return { synced: true, ...fresh };
+  }
+
   const bookings = Array.isArray(payload.bookings) ? payload.bookings : [];
   const customers = Array.isArray(payload.customers) ? payload.customers : [];
   const blockedByDate = payload.blockedByDate && typeof payload.blockedByDate === 'object' ? payload.blockedByDate : {};
@@ -17,9 +31,6 @@ async function syncFromDevice(adminId, payload = {}) {
   const expenses = Array.isArray(payload.expenses) ? payload.expenses : [];
   const notifications = Array.isArray(payload.notifications) ? payload.notifications : [];
   const activities = Array.isArray(payload.activities) ? payload.activities : [];
-  const deletedBlocks = Array.isArray(payload.deletedBlocks) ? payload.deletedBlocks : [];
-  const deletedMembershipIds = Array.isArray(payload.deletedMembershipIds) ? payload.deletedMembershipIds : [];
-  const deletedExpenseIds = Array.isArray(payload.deletedExpenseIds) ? payload.deletedExpenseIds : [];
 
   const conn = await pool.getConnection();
   try {

@@ -60,13 +60,13 @@ export default function CustomerDetailsPage() {
     if (verifiedPhone) {
       setPhone(verifiedPhone);
     }
-    if (customerSession?.name && !fullName) {
-      setFullName(customerSession.name);
+    if (customerSession?.name) {
+      setFullName((prev) => prev || customerSession.name);
     }
-    if (customerSession?.email && !email) {
-      setEmail(customerSession.email);
+    if (customerSession?.email) {
+      setEmail((prev) => prev || customerSession.email);
     }
-  }, [verifiedPhone, customerSession?.name, customerSession?.email, fullName, email]);
+  }, [verifiedPhone, customerSession?.name, customerSession?.email]);
 
   if (!token) {
     return (
@@ -81,8 +81,8 @@ export default function CustomerDetailsPage() {
             </span>
             <h2>Login to Complete Your Booking</h2>
             <p style={{ color: 'var(--muted)', marginTop: 10, marginBottom: 20 }}>
-              Booking without logging in is disabled. Please login with your 10-digit mobile number
-              and OTP first
+              Booking without logging in is disabled. Please login with your mobile number and
+              password first
               {slotInfo?.date && slotInfo?.time
                 ? ` to lock ${formatReadableDate(slotInfo.date)} (${slotInfo.time}).`
                 : '.'}
@@ -94,7 +94,7 @@ export default function CustomerDetailsPage() {
                 className="btn btn-primary"
               >
                 <Phone size={17} />
-                Login with Mobile OTP
+                Login Now
               </Link>
               <Link
                 to="/register"
@@ -231,13 +231,13 @@ export default function CustomerDetailsPage() {
           className="container"
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(300px, 100%), 1fr))',
             gap: 24,
             alignItems: 'start',
           }}
         >
           {/* Customer Details Form */}
-          <form onSubmit={handleSubmit} className="card" style={{ padding: 26 }}>
+          <form onSubmit={handleSubmit} className="card card-pad-responsive">
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 20 }}>
               <div className="feature-icon" style={{ marginBottom: 0 }}>
                 <UserRound size={20} />
@@ -245,7 +245,7 @@ export default function CustomerDetailsPage() {
               <div>
                 <h2 style={{ fontSize: '1.25rem' }}>Customer Information</h2>
                 <p style={{ fontSize: '0.84rem', color: 'var(--muted)' }}>
-                  Used only for booking confirmation and My Bookings OTP lookup.
+                  Used for booking confirmation and My Bookings account access.
                 </p>
               </div>
             </div>
@@ -320,7 +320,7 @@ export default function CustomerDetailsPage() {
 
             <div className="form-group">
               <span className="form-label">Preferred Pay-at-Court Method</span>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <div className="payment-method-grid">
                 <button
                   type="button"
                   onClick={() => setPaymentMethod('Cash')}
@@ -437,7 +437,7 @@ export default function CustomerDetailsPage() {
           </form>
 
           {/* Booking Summary Sidebar */}
-          <div className="card" style={{ padding: 26 }}>
+          <div className="card card-pad-responsive">
             <span className="pill-badge badge-navy" style={{ marginBottom: 12 }}>
               Booking Summary
             </span>

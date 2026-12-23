@@ -70,9 +70,9 @@ export function SplashScreen({ navigation }) {
     return () => clearTimeout(timer);
   }, [authReady, navigation]);
 
-  const artWidth = Math.min(width * 0.78, 305);
+  const artWidth = Math.min(width * 0.72, height * 0.27, 295);
   const artHeight = Math.round(artWidth * (230 / 300));
-  const topSpace = Math.max(Math.round(height * 0.065), 36);
+  const topSpace = Math.max(Math.round(height * 0.05), 24);
 
   return (
     <Pressable
@@ -101,13 +101,34 @@ export function SplashScreen({ navigation }) {
           >
             <SmashArtwork width={artWidth} height={artHeight} />
 
-            <Text style={styles.brandPrimary}>Jai Shivaray</Text>
-            <Text style={styles.brandSecondary}>Kelivanam</Text>
+            <Text
+              style={styles.brandPrimary}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.76}
+            >
+              Jai Shivaray
+            </Text>
+            <Text
+              style={styles.brandSecondary}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.76}
+            >
+              Kelivanam
+            </Text>
 
             <View style={styles.courtRow}>
               <View style={styles.saffronSideLine} />
               <View style={styles.courtBanner}>
-                <Text style={styles.courtBannerText}>Badminton Court</Text>
+                <Text
+                  style={styles.courtBannerText}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.8}
+                >
+                  Badminton Court
+                </Text>
               </View>
               <View style={styles.saffronSideLine} />
             </View>
@@ -196,16 +217,19 @@ function SaffronArrowButton({ title, onPress, loading, style }) {
   );
 }
 
-function AuthStadiumHero({ width, back = false, onBack }) {
-  const smashWidth = Math.min(width * 0.48, 198);
+function AuthStadiumHero({ width, height, back = false, onBack }) {
+  const isSmall = width < 365;
+  const heroHeight = Math.min(Math.max(height * 0.34, 230), 295);
+  const smashWidth = Math.min(width * 0.44, 194);
   const smashHeight = Math.round(smashWidth * (200 / 210));
+  const shuttleSize = isSmall ? 64 : 82;
 
   return (
-    <View style={styles.authHero}>
+    <View style={[styles.authHero, { height: heroHeight }]}>
       <SafeImage
         source={require('../assets/splash-stadium-navy.jpg')}
         fallbackColor="#071A3D"
-        style={[styles.authHeroBg, { width, height: 320 }]}
+        style={[styles.authHeroBg, { width, height: heroHeight + 24 }]}
         resizeMode="cover"
       />
       <View style={styles.authHeroOverlay} />
@@ -225,7 +249,7 @@ function AuthStadiumHero({ width, back = false, onBack }) {
           </Pressable>
         ) : (
           <View style={styles.heroShuttleWrap}>
-            <HeroShuttleBadge size={82} navy="#071A3D" />
+            <HeroShuttleBadge size={shuttleSize} navy="#071A3D" />
           </View>
         )}
       </View>
@@ -234,12 +258,33 @@ function AuthStadiumHero({ width, back = false, onBack }) {
         <HeroSmashRight width={smashWidth} height={smashHeight} />
       </View>
 
-      <View style={styles.authHeroTitleBlock}>
-        <Text style={styles.authBrandPrimary}>Jai Shivaray</Text>
-        <Text style={styles.authBrandSecondary}>Kelivanam</Text>
+      <View style={[styles.authHeroTitleBlock, { maxWidth: isSmall ? '68%' : '64%' }]}>
+        <Text
+          style={styles.authBrandPrimary}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.72}
+        >
+          Jai Shivaray
+        </Text>
+        <Text
+          style={styles.authBrandSecondary}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.72}
+        >
+          Kelivanam
+        </Text>
         <View style={styles.authCourtRow}>
           <View style={styles.authCourtLine} />
-          <Text style={styles.authCourtSubtitle}>Badminton Court</Text>
+          <Text
+            style={styles.authCourtSubtitle}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.78}
+          >
+            Badminton Court
+          </Text>
           <View style={styles.authCourtLine} />
         </View>
       </View>
@@ -248,7 +293,7 @@ function AuthStadiumHero({ width, back = false, onBack }) {
 }
 
 export function LoginScreen({ navigation }) {
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const { syncWithBackend } = useApp();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -325,7 +370,7 @@ export function LoginScreen({ navigation }) {
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.authScrollContent}
         >
-          <AuthStadiumHero width={width} />
+          <AuthStadiumHero width={width} height={height} />
 
           <View style={styles.authLowerStage}>
             <View style={[styles.authCardOuter, { width: cardWidth }]}>
@@ -423,7 +468,7 @@ export function LoginScreen({ navigation }) {
 }
 
 export function ForgotPasswordScreen({ navigation }) {
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const [identifier, setIdentifier] = useState('');
   const [otp, setOtp] = useState('');
   const [devOtpHint, setDevOtpHint] = useState('');
@@ -487,6 +532,7 @@ export function ForgotPasswordScreen({ navigation }) {
         >
           <AuthStadiumHero
             width={width}
+            height={height}
             back
             onBack={() => navigation.goBack()}
           />
@@ -814,7 +860,7 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#F4F7FB',
     alignItems: 'center',
-    paddingBottom: 92,
+    paddingBottom: 32,
   },
   authCardOuter: {
     marginTop: -44,
