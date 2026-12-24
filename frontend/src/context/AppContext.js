@@ -612,6 +612,53 @@ export function AppProvider({ children }) {
     [bookings, updateBooking, notificationPrefs.bookingAlerts, pushActivity, pushNotification, scheduleAutoSync],
   );
 
+  const verifyWebsitePayment = useCallback(
+    (id) => {
+      const target = bookings.find((b) => b.id === id);
+      if (!target) return;
+      const wasPaid = target.payment === 'Paid';
+      const nextAmount = Number(target.amount || 0);
+      updateBooking(id, {
+        status: 'Confirmed',
+        payment: 'Paid',
+        method: 'Online / QR',
+        paymentNote: target.paymentNote
+          ? `${target.paymentNote} · Verified by Admin`
+          : 'UPI QR payment verified by Admin',
+        paidAt: target.paidAt || 'Just now',
+      });
+      if (!wasPaid && nextAmount > 0) {
+        const normalized = target.phone.replace(/\D/g, '');
+        setCustomers((current) =>
+          current.map((c) =>
+            c.phone.replace(/\D/g, '') === normalized
+              ? { ...c, spent: Math.max(0, Number(c.spent || 0) + nextAmount) }
+              : c,
+          ),
+        );
+      }
+      pushActivity('UPI payment verified', `₹${nextAmount} · ${target.customer} (${target.id})`, 'success');
+      if (notificationPrefs.paymentAlerts || notificationPrefs.bookingAlerts) {
+        pushNotification(
+          'Payment verified & Confirmed',
+          `₹${nextAmount} Online / QR verified for ${target.customer} (${target.id}).`,
+          'payment',
+          id,
+        );
+      }
+      scheduleAutoSync();
+    },
+    [
+      bookings,
+      updateBooking,
+      notificationPrefs.paymentAlerts,
+      notificationPrefs.bookingAlerts,
+      pushActivity,
+      pushNotification,
+      scheduleAutoSync,
+    ],
+  );
+
   const cancelBooking = useCallback(
     (id) => {
       const target = bookings.find((b) => b.id === id);
@@ -997,6 +1044,7 @@ export function AppProvider({ children }) {
       updateBooking,
       updateBookingAddons,
       confirmBooking,
+      verifyWebsitePayment,
       cancelBooking,
       updatePayment,
       blockSlot,
@@ -1041,6 +1089,7 @@ export function AppProvider({ children }) {
       updateBooking,
       updateBookingAddons,
       confirmBooking,
+      verifyWebsitePayment,
       cancelBooking,
       updatePayment,
       blockSlot,

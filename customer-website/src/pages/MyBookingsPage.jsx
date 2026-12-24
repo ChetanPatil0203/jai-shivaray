@@ -622,7 +622,9 @@ export default function MyBookingsPage() {
                               <Wallet size={12} />
                               {booking.payment === 'Paid'
                                 ? `Paid (${booking.method})`
-                                : 'Pending · Pay at Court'}
+                                : booking.status === 'Pending'
+                                  ? 'QR Uploaded · Verifying'
+                                  : 'Pending'}
                             </span>
                           </div>
 

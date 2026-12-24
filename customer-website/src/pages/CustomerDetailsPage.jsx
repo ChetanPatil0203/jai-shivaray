@@ -3,20 +3,27 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowLeft,
-  Banknote,
   CalendarDays,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
+  ImagePlus,
   Lock,
   Phone,
   QrCode,
   ShieldCheck,
+  Smartphone,
+  Trash2,
+  Upload,
   UserPlus,
   UserRound,
 } from 'lucide-react';
+import courtUpiQrImg from '../assets/court-upi-qr.jpg';
 import { useCourt } from '../context/CourtContext';
 import { publicApi } from '../services/api';
 import { formatReadableDate } from '../utils/dates';
+import { compressPaymentScreenshot } from '../utils/imageCompress';
 
 export default function CustomerDetailsPage() {
   const navigate = useNavigate();
@@ -51,7 +58,11 @@ export default function CustomerDetailsPage() {
   const [fullName, setFullName] = useState(customerSession?.name || '');
   const [phone, setPhone] = useState(verifiedPhone || '');
   const [email, setEmail] = useState(customerSession?.email || '');
-  const [paymentMethod, setPaymentMethod] = useState('Cash');
+  const [paymentScreenshot, setPaymentScreenshot] = useState('');
+  const [screenshotName, setScreenshotName] = useState('');
+  const [compressingImg, setCompressingImg] = useState(false);
+  const [utrNumber, setUtrNumber] = useState('');
+  const [copiedUpi, setCopiedUpi] = useState(false);
   const [agreed, setAgreed] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -129,7 +140,51 @@ export default function CustomerDetailsPage() {
     );
   }
 
-  const fee = Number(slotInfo.amount || courtInfo.pricePerHour || 300);
+  const selectedTimes =
+    Array.isArray(slotInfo.times) && slotInfo.times.length
+      ? slotInfo.times
+      : slotInfo.time
+        ? String(slotInfo.time)
+            .split(',')
+            .map((t) => t.trim())
+            .filter(Boolean)
+        : [];
+  const slotCount = Math.max(1, selectedTimes.length);
+  const perSlotFee = Number(courtInfo.pricePerHour || 300);
+  const fee = Number(slotInfo.amount || perSlotFee * slotCount);
+  const activeUpiId = courtInfo.upiId || 'Getepay.jjtsblqr1088776@axisbank';
+  const upiPayHref = `upi://pay?pa=${encodeURIComponent(activeUpiId)}&pn=${encodeURIComponent(
+    courtInfo.shortName || 'Jai Shivaray Kelivanam',
+  )}&am=${encodeURIComponent(String(fee))}&cu=INR&tn=${encodeURIComponent(
+    `Badminton ${slotInfo.date} (${slotCount} slot${slotCount > 1 ? 's' : ''})`,
+  )}`;
+
+  const handleCopyUpi = async () => {
+    try {
+      await navigator.clipboard.writeText(activeUpiId);
+      setCopiedUpi(true);
+      setTimeout(() => setCopiedUpi(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const handleScreenshotPick = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError('');
+    setCompressingImg(true);
+    try {
+      const compressed = await compressPaymentScreenshot(file);
+      setPaymentScreenshot(compressed);
+      setScreenshotName(file.name || 'payment-screenshot.jpg');
+    } catch (err) {
+      setError(err?.message || 'Unable to process selected screenshot.');
+    } finally {
+      setCompressingImg(false);
+      e.target.value = '';
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -149,6 +204,10 @@ export default function CustomerDetailsPage() {
       setError('Please enter a valid email address or leave it empty.');
       return;
     }
+    if (!paymentScreenshot) {
+      setError(`Please scan & pay ₹${fee} using the UPI QR code and upload your payment screenshot first.`);
+      return;
+    }
     if (!agreed) {
       setError('Please accept the court booking Terms & Conditions to continue.');
       return;
@@ -163,8 +222,11 @@ export default function CustomerDetailsPage() {
           phone: verifiedPhone || digits,
           email: cleanEmail,
           date: slotInfo.date,
-          time: slotInfo.time,
-          paymentMethod,
+          time: selectedTimes[0] || slotInfo.time,
+          times: selectedTimes,
+          paymentMethod: 'Online / QR',
+          paymentScreenshot,
+          utrNumber: utrNumber.trim(),
         },
         token,
       );
@@ -173,9 +235,18 @@ export default function CustomerDetailsPage() {
         updateCustomerAuth(res.customerToken, verifiedPhone || digits, cleanName, cleanEmail);
       }
       if (res?.booking) {
-        setLastConfirmedBooking(res.booking);
+        const batchList = Array.isArray(res.bookings) && res.bookings.length ? res.bookings : [res.booking];
+        const bookingWithProof = {
+          ...res.booking,
+          batchBookings: batchList,
+          displayIds: batchList.map((b) => b.id).join(', '),
+          displayTimes: batchList.map((b) => b.time).join(', '),
+          totalAmount: Number(res.totalAmount || fee),
+          paymentScreenshot: res.booking.paymentScreenshot || paymentScreenshot,
+        };
+        setLastConfirmedBooking(bookingWithProof);
         try {
-          sessionStorage.setItem('jsk_last_booking', JSON.stringify(res.booking));
+          sessionStorage.setItem('jsk_last_booking', JSON.stringify(bookingWithProof));
           sessionStorage.removeItem('jsk_selected_slot');
         } catch {
           // ignore storage errors
@@ -192,7 +263,7 @@ export default function CustomerDetailsPage() {
         return;
       }
       setError(
-        err?.message || 'Unable to confirm booking right now. Please check slot availability.',
+        err?.message || 'Unable to submit booking right now. Please check slot availability.',
       );
     } finally {
       setSubmitting(false);
@@ -218,10 +289,10 @@ export default function CustomerDetailsPage() {
             <ArrowLeft size={16} />
             Change Date or Slot
           </Link>
-          <h1>Player Details &amp; Confirmation</h1>
+          <h1>Pay &amp; Confirm Court Slot</h1>
           <p>
-            Enter your details to lock your badminton court slot instantly. Pay directly at the
-            court.
+            Scan the official Court UPI QR to pay ₹{fee}, upload your payment screenshot, and lock
+            your slot.
           </p>
         </div>
       </section>
@@ -318,63 +389,265 @@ export default function CustomerDetailsPage() {
               />
             </div>
 
-            <div className="form-group">
-              <span className="form-label">Preferred Pay-at-Court Method</span>
-              <div className="payment-method-grid">
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('Cash')}
-                  className="slot-card"
-                  style={{
-                    borderColor: paymentMethod === 'Cash' ? 'var(--red)' : 'var(--border)',
-                    background: paymentMethod === 'Cash' ? 'var(--light-red)' : 'var(--white)',
-                  }}
-                >
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 8,
-                      fontWeight: 800,
-                      color: 'var(--navy)',
-                    }}
-                  >
-                    <Banknote size={17} style={{ color: 'var(--success)' }} />
-                    Cash at Court
-                  </div>
-                  <span style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
-                    Pay at court desk
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('Online / QR')}
-                  className="slot-card"
-                  style={{
-                    borderColor:
-                      paymentMethod === 'Online / QR' ? 'var(--red)' : 'var(--border)',
-                    background:
-                      paymentMethod === 'Online / QR' ? 'var(--light-red)' : 'var(--white)',
-                  }}
-                >
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 8,
-                      fontWeight: 800,
-                      color: 'var(--navy)',
-                    }}
-                  >
-                    <QrCode size={17} style={{ color: 'var(--red)' }} />
-                    Online QR at Court
-                  </div>
-                  <span style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
-                    Scan court UPI QR
-                  </span>
-                </button>
+            {/* Step 1: UPI QR Payment Box */}
+            <div
+              style={{
+                borderRadius: 16,
+                border: '1.5px solid #FDBA74',
+                background: 'linear-gradient(180deg, #FFFBEB 0%, #FFFFFF 100%)',
+                padding: 18,
+                marginBottom: 20,
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 8,
+                  marginBottom: 12,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <QrCode size={19} style={{ color: 'var(--red)' }} />
+                  <strong style={{ color: 'var(--navy)', fontSize: '1rem' }}>
+                    Step 1: Pay ₹{fee} via UPI QR
+                  </strong>
+                </div>
+                <span className="pill-badge badge-warning">Payment Required</span>
               </div>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(min(210px, 100%), 1fr))',
+                  gap: 16,
+                  alignItems: 'center',
+                }}
+              >
+                <div
+                  style={{
+                    background: '#FFFFFF',
+                    borderRadius: 14,
+                    padding: 10,
+                    border: '1px solid var(--border)',
+                    textAlign: 'center',
+                    maxWidth: 230,
+                    margin: '0 auto',
+                  }}
+                >
+                  <img
+                    src={courtUpiQrImg}
+                    alt="Jai Shivaray Kelivanam UPI QR Code"
+                    style={{
+                      width: '100%',
+                      maxWidth: 205,
+                      borderRadius: 10,
+                      display: 'block',
+                      margin: '0 auto',
+                    }}
+                  />
+                </div>
+
+                <div style={{ display: 'grid', gap: 10 }}>
+                  <div style={{ fontSize: '0.86rem', color: 'var(--navy)', lineHeight: 1.5 }}>
+                    Scan using <strong>GPay, PhonePe, Paytm or BHIM</strong> and pay{' '}
+                    <strong style={{ color: 'var(--red)' }}>₹{fee}</strong>.
+                  </div>
+
+                  <div
+                    style={{
+                      background: '#F8FAFC',
+                      border: '1px solid var(--border)',
+                      borderRadius: 10,
+                      padding: '8px 10px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: '0.76rem',
+                        fontWeight: 700,
+                        color: 'var(--navy)',
+                        wordBreak: 'break-all',
+                      }}
+                    >
+                      {activeUpiId}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleCopyUpi}
+                      className="btn btn-outline btn-sm"
+                      style={{ padding: '4px 9px', fontSize: '0.74rem', flexShrink: 0 }}
+                    >
+                      {copiedUpi ? <Check size={13} /> : <Copy size={13} />}
+                      {copiedUpi ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+
+                  <a
+                    href={upiPayHref}
+                    className="btn btn-navy btn-sm"
+                    style={{ width: '100%', justifyContent: 'center' }}
+                  >
+                    <Smartphone size={15} />
+                    Open UPI App to Pay ₹{fee}
+                  </a>
+                </div>
+              </div>
+            </div>
+
+            {/* Step 2: Upload Payment Screenshot */}
+            <div className="form-group">
+              <label className="form-label">
+                Step 2: Upload Payment Screenshot * (Mandatory to Confirm)
+              </label>
+
+              {!paymentScreenshot ? (
+                <label
+                  htmlFor="payment-screenshot-input"
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 8,
+                    padding: '22px 16px',
+                    borderRadius: 14,
+                    border: '2px dashed var(--red)',
+                    background: 'var(--light-red)',
+                    cursor: 'pointer',
+                    textAlign: 'center',
+                  }}
+                >
+                  <div
+                    style={{
+                      width: 44,
+                      height: 44,
+                      borderRadius: '50%',
+                      background: '#FFFFFF',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: 'var(--red)',
+                    }}
+                  >
+                    <ImagePlus size={22} />
+                  </div>
+                  <div style={{ fontWeight: 800, color: 'var(--navy)', fontSize: '0.94rem' }}>
+                    {compressingImg
+                      ? 'Preparing your screenshot...'
+                      : 'Tap to Upload Payment Screenshot'}
+                  </div>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
+                    Upload GPay / PhonePe / Paytm ₹{fee} payment confirmation image
+                  </div>
+                  <input
+                    id="payment-screenshot-input"
+                    type="file"
+                    accept="image/*"
+                    onChange={handleScreenshotPick}
+                    style={{ display: 'none' }}
+                  />
+                </label>
+              ) : (
+                <div
+                  style={{
+                    borderRadius: 14,
+                    border: '1.5px solid #22C55E',
+                    background: '#F0FDF4',
+                    padding: 12,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 8,
+                      marginBottom: 10,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        color: '#15803D',
+                        fontWeight: 800,
+                        fontSize: '0.86rem',
+                      }}
+                    >
+                      <CheckCircle2 size={16} />
+                      Screenshot attached ({screenshotName})
+                    </div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <label
+                        htmlFor="payment-screenshot-replace"
+                        className="btn btn-outline btn-sm"
+                        style={{ padding: '4px 10px', fontSize: '0.76rem', cursor: 'pointer' }}
+                      >
+                        <Upload size={13} />
+                        Change
+                        <input
+                          id="payment-screenshot-replace"
+                          type="file"
+                          accept="image/*"
+                          onChange={handleScreenshotPick}
+                          style={{ display: 'none' }}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaymentScreenshot('');
+                          setScreenshotName('');
+                        }}
+                        className="btn btn-outline btn-sm"
+                        style={{
+                          padding: '4px 9px',
+                          fontSize: '0.76rem',
+                          color: 'var(--red)',
+                          borderColor: '#FECACA',
+                        }}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </div>
+                  <img
+                    src={paymentScreenshot}
+                    alt="Uploaded payment screenshot preview"
+                    style={{
+                      width: '100%',
+                      maxHeight: 240,
+                      objectFit: 'contain',
+                      borderRadius: 10,
+                      background: '#FFFFFF',
+                      border: '1px solid #BBF7D0',
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="form-group">
+              <label htmlFor="utr-number" className="form-label">
+                UPI Transaction / UTR Ref No. (Optional)
+              </label>
+              <input
+                id="utr-number"
+                type="text"
+                maxLength={40}
+                value={utrNumber}
+                onChange={(e) => setUtrNumber(e.target.value)}
+                placeholder="e.g. 12-digit UTR number from UPI receipt"
+                className="form-input"
+              />
             </div>
 
             <label
@@ -403,7 +676,8 @@ export default function CustomerDetailsPage() {
                 <Link to="/privacy-policy" style={{ color: 'var(--red)', fontWeight: 700 }}>
                   Privacy Policy
                 </Link>
-                , and will pay ₹{fee} at the court.
+                , and understand my booking is confirmed after admin verifies my ₹{fee} payment
+                screenshot.
               </span>
             </label>
 
@@ -427,12 +701,16 @@ export default function CustomerDetailsPage() {
 
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || compressingImg || !paymentScreenshot}
               className="btn btn-primary btn-lg"
               style={{ width: '100%' }}
             >
               <CheckCircle2 size={20} />
-              {submitting ? 'Confirming Your Slot...' : `Confirm Booking (₹${fee})`}
+              {submitting
+                ? 'Submitting Payment & Booking...'
+                : !paymentScreenshot
+                  ? `Upload Screenshot Above to Confirm (₹${fee})`
+                  : `Submit Payment & Book Slot (₹${fee})`}
             </button>
           </form>
 
@@ -462,14 +740,17 @@ export default function CustomerDetailsPage() {
                 style={{
                   display: 'flex',
                   justifyContent: 'space-between',
+                  gap: 12,
                   paddingBottom: 12,
                   borderBottom: '1px solid var(--border)',
                 }}
               >
-                <span style={{ color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: 7 }}>
-                  <Clock size={16} /> Time Slot
+                <span style={{ color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: 7, flexShrink: 0 }}>
+                  <Clock size={16} /> {slotCount > 1 ? `Time Slots (${slotCount})` : 'Time Slot'}
                 </span>
-                <strong style={{ color: 'var(--navy)' }}>{slotInfo.time}</strong>
+                <strong style={{ color: 'var(--navy)', textAlign: 'right' }}>
+                  {selectedTimes.join(', ')}
+                </strong>
               </div>
 
               <div
@@ -480,8 +761,10 @@ export default function CustomerDetailsPage() {
                   borderBottom: '1px solid var(--border)',
                 }}
               >
-                <span style={{ color: 'var(--muted)' }}>Court</span>
-                <strong style={{ color: 'var(--navy)' }}>Court 1 ({courtInfo.slotDuration})</strong>
+                <span style={{ color: 'var(--muted)' }}>Court &amp; Duration</span>
+                <strong style={{ color: 'var(--navy)' }}>
+                  Court 1 ({slotCount} {slotCount === 1 ? 'Hour' : 'Hours'})
+                </strong>
               </div>
 
               <div
@@ -493,7 +776,7 @@ export default function CustomerDetailsPage() {
                 }}
               >
                 <span style={{ color: 'var(--muted)' }}>Payment Mode</span>
-                <strong style={{ color: 'var(--navy)' }}>Pay at Court ({paymentMethod})</strong>
+                <strong style={{ color: 'var(--navy)' }}>UPI QR (Screenshot Proof)</strong>
               </div>
 
               <div
@@ -516,8 +799,8 @@ export default function CustomerDetailsPage() {
             <div className="alert alert-info" style={{ marginTop: 20 }}>
               <ShieldCheck size={18} style={{ flexShrink: 0, marginTop: 2 }} />
               <div style={{ fontSize: '0.84rem' }}>
-                <strong>Pay at Court Only:</strong> No online payment gateway is charged now. Settle
-                ₹{fee} via Cash or UPI QR when you arrive at the court.
+                <strong>Anti-Fake Slot Protection:</strong> Scan the UPI QR, pay ₹{fee}, and attach
+                your payment screenshot. Your slot is reserved immediately for Admin verification.
               </div>
             </div>
           </div>

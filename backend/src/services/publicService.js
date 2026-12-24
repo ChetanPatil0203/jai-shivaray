@@ -78,8 +78,16 @@ function sanitizeCustomerBooking(booking, todayKey, currentHour) {
     amount: booking.amount,
     payment: booking.payment,
     method: booking.method,
-    paymentLabel: 'Pay at Court',
-    paymentStatusLabel: booking.payment === 'Paid' ? 'Paid' : 'Pending',
+    paymentLabel: booking.method === 'Online / QR' ? 'UPI QR Payment' : 'Pay at Court',
+    paymentStatusLabel:
+      booking.payment === 'Paid'
+        ? 'Paid & Verified'
+        : booking.status === 'Pending'
+          ? 'Verification Pending'
+          : 'Pending',
+    paymentNote: booking.paymentNote || '',
+    paymentScreenshot: booking.paymentScreenshot || '',
+    hasScreenshot: Boolean(booking.paymentScreenshot),
     category,
     canCancel,
     createdAt: booking.createdAt,
@@ -100,7 +108,7 @@ async function getPublicInfo() {
     slotDuration: '1 Hour',
     pricePerHour: 300,
     location: COURT_ADDRESS,
-    upiId: 'jaishivaray@upi',
+    upiId: 'Getepay.jjtsblqr1088776@axisbank',
   };
 
   return {
@@ -113,9 +121,12 @@ async function getPublicInfo() {
     slotDuration: courtSettings.slotDuration || '1 Hour',
     pricePerHour: Number(courtSettings.pricePerHour || 300),
     address: COURT_ADDRESS,
-    contactPhone: adminRows[0]?.phone || '98765 10001',
-    upiId: courtSettings.upiId || 'jaishivaray@upi',
-    paymentMode: 'Pay at Court (Cash / Online QR)',
+    contactPhone: adminRows[0]?.phone || '8956320427',
+    upiId:
+      courtSettings.upiId && courtSettings.upiId !== 'jaishivaray@upi'
+        ? courtSettings.upiId
+        : 'Getepay.jjtsblqr1088776@axisbank',
+    paymentMode: 'Online UPI QR (Screenshot Required)',
   };
 }
 
@@ -179,10 +190,17 @@ async function createCustomerBooking({
   email,
   date,
   time,
-  paymentMethod = 'Cash',
+  times,
+  paymentScreenshot,
+  utrNumber,
 }) {
   const cleanName = String(customer || '').trim();
   const cleanEmail = String(email || '').trim();
+  const cleanScreenshot = String(paymentScreenshot || '').trim();
+  const cleanUtr = String(utrNumber || '')
+    .trim()
+    .replace(/[^A-Za-z0-9_-]/g, '')
+    .slice(0, 40);
   const verifiedDigits = normalizeTenDigitPhone(authenticatedPhone || '');
   if (verifiedDigits.length !== 10) {
     throw new AppError(401, 'Please login with your mobile number before booking a slot.');
@@ -200,6 +218,15 @@ async function createCustomerBooking({
   if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     throw new AppError(400, 'Please enter a valid email address or leave it blank.');
   }
+  if (!/^data:image\/(png|jpeg|jpg|webp|heic);base64,[A-Za-z0-9+/=]+$/i.test(cleanScreenshot)) {
+    throw new AppError(
+      400,
+      'Please pay via the Court UPI QR code and upload your payment screenshot before confirming.',
+    );
+  }
+  if (cleanScreenshot.length > 2800000) {
+    throw new AppError(400, 'Payment screenshot file is too large. Please upload a smaller image.');
+  }
 
   const { dateKey: todayKey, hour: currentHour } = getIstNow();
   const dateKey = normalizeDateParam(date, '');
@@ -213,15 +240,28 @@ async function createCustomerBooking({
     throw new AppError(400, 'Bookings are open up to 60 days in advance.');
   }
 
-  const matchedSlot = BASE_TIME_SLOTS.find((s) => s.time === String(time || '').trim());
-  if (!matchedSlot) {
-    throw new AppError(400, 'Please select a valid 1-hour court slot.');
+  const rawTimes = Array.isArray(times) && times.length ? times : time ? [time] : [];
+  const uniqueTimes = [...new Set(rawTimes.map((t) => String(t || '').trim()).filter(Boolean))];
+  if (!uniqueTimes.length) {
+    throw new AppError(400, 'Please select at least one valid 1-hour court slot.');
   }
-  if (dateKey === todayKey && matchedSlot.hour <= currentHour) {
-    throw new AppError(400, 'This time slot has already passed for today. Choose an upcoming slot.');
+  if (uniqueTimes.length > 6) {
+    throw new AppError(400, 'You can book up to 6 slots in a single order.');
   }
 
-  const method = paymentMethod === 'Online / QR' ? 'Online / QR' : 'Cash';
+  const matchedSlots = uniqueTimes
+    .map((t) => BASE_TIME_SLOTS.find((s) => s.time === t))
+    .filter(Boolean)
+    .sort((a, b) => a.hour - b.hour);
+
+  if (matchedSlots.length !== uniqueTimes.length) {
+    throw new AppError(400, 'One or more selected slots are invalid.');
+  }
+  if (dateKey === todayKey && matchedSlots.some((s) => s.hour <= currentHour)) {
+    throw new AppError(400, 'One or more selected time slots have already passed for today.');
+  }
+
+  const method = 'Online / QR';
   const conn = await pool.getConnection();
 
   try {
@@ -231,24 +271,35 @@ async function createCustomerBooking({
       "SELECT id, time_slot FROM bookings WHERE booking_date = ? AND status <> 'Cancelled' FOR UPDATE",
       [dateKey],
     );
-    if (activeRows.some((b) => doTimeSlotsOverlap(b.time_slot, matchedSlot.time))) {
+    const conflictSlot = matchedSlots.find((s) =>
+      activeRows.some((b) => doTimeSlotsOverlap(b.time_slot, s.time)),
+    );
+    if (conflictSlot) {
       await conn.rollback();
-      throw new AppError(409, 'Sorry, this slot was just booked by another player. Please choose another time.');
+      throw new AppError(
+        409,
+        `Sorry, ${conflictSlot.time} was just booked by another player. Please choose another slot.`,
+      );
     }
 
     const [blockedRows] = await conn.query(
-      'SELECT id FROM blocked_slots WHERE slot_date = ? AND time_slot = ? FOR UPDATE',
-      [dateKey, matchedSlot.time],
+      'SELECT time_slot FROM blocked_slots WHERE slot_date = ? FOR UPDATE',
+      [dateKey],
     );
-    if (blockedRows.length > 0) {
+    const blockedSlot = matchedSlots.find((s) =>
+      blockedRows.some((b) => b.time_slot === s.time),
+    );
+    if (blockedSlot) {
       await conn.rollback();
-      throw new AppError(409, 'This slot is blocked by the court management. Please choose another slot.');
+      throw new AppError(
+        409,
+        `${blockedSlot.time} is blocked by court management. Please choose another slot.`,
+      );
     }
 
-    const [[settingsRow]] = await conn.query(
-      'SELECT price_per_hour, booking_alerts FROM court_settings WHERE id = 1',
-    );
+    const [[settingsRow]] = await conn.query('SELECT price_per_hour FROM court_settings WHERE id = 1');
     const fee = Number(settingsRow?.price_per_hour ?? 300);
+    const totalFee = fee * matchedSlots.length;
 
     const [idRows] = await conn.query('SELECT id FROM bookings FOR UPDATE');
     let maxNum = 1052;
@@ -256,11 +307,11 @@ async function createCustomerBooking({
       const n = Number(String(r.id).replace(/\D/g, ''));
       if (!Number.isNaN(n) && n > maxNum) maxNum = n;
     }
-    const bookingId = `JSK-${maxNum + 1}`;
 
     const [allCustomers] = await conn.query('SELECT * FROM customers FOR UPDATE');
     const existingCust = allCustomers.find((c) => normalizeTenDigitPhone(c.phone) === digits);
     let customerId = existingCust?.id;
+    const primarySlot = matchedSlots[0];
 
     if (!customerId) {
       let maxCust = 208;
@@ -271,51 +322,80 @@ async function createCustomerBooking({
       customerId = `C-${maxCust + 1}`;
       await conn.query(
         `INSERT INTO customers (id, name, phone, email, password_hash, bookings_count, total_spent, last_visit, favorite_slot, tier)
-         VALUES (?, ?, ?, ?, NULL, 1, 0, ?, ?, 'New')`,
-        [customerId, cleanName, digits, cleanEmail || null, dateKey, matchedSlot.time],
+         VALUES (?, ?, ?, ?, NULL, ?, 0, ?, ?, 'New')`,
+        [customerId, cleanName, digits, cleanEmail || null, matchedSlots.length, dateKey, primarySlot.time],
       );
     } else {
       await conn.query(
         `UPDATE customers
-         SET name = ?, email = COALESCE(?, email), bookings_count = bookings_count + 1, last_visit = ?
+         SET name = ?, email = COALESCE(?, email), bookings_count = bookings_count + ?, last_visit = ?
          WHERE id = ?`,
-        [cleanName, cleanEmail || null, dateKey, customerId],
+        [cleanName, cleanEmail || null, matchedSlots.length, dateKey, customerId],
       );
     }
 
-    const note = cleanEmail ? `Website booking (${cleanEmail})` : 'Website booking · Pay at Court';
-    await conn.query(
-      `INSERT INTO bookings
-        (id, customer_id, customer_name, phone, booking_date, time_slot, court, status, source, court_fee, addons_json, addons_total, amount, payment_status, payment_method, payment_note, created_label, paid_at_label)
-       VALUES (?, ?, ?, ?, ?, ?, 'Court 1', 'Confirmed', 'Manual', ?, NULL, 0, ?, 'Unpaid', ?, ?, 'Just now', NULL)`,
-      [bookingId, customerId, cleanName, digits, dateKey, matchedSlot.time, fee, fee, method, note],
-    );
+    const noteParts = [
+      matchedSlots.length > 1
+        ? `${matchedSlots.length} slots (₹${totalFee} total) · UPI QR screenshot uploaded`
+        : 'UPI QR screenshot uploaded',
+      'Awaiting Admin verification',
+    ];
+    if (cleanUtr) noteParts.push(`UTR: ${cleanUtr}`);
+    if (cleanEmail) noteParts.push(cleanEmail);
+    const note = noteParts.join(' · ').slice(0, 250);
 
+    const createdIds = [];
+    for (const slotObj of matchedSlots) {
+      maxNum += 1;
+      const nextId = `JSK-${maxNum}`;
+      createdIds.push(nextId);
+      await conn.query(
+        `INSERT INTO bookings
+          (id, customer_id, customer_name, phone, booking_date, time_slot, court, status, source, court_fee, addons_json, addons_total, amount, payment_status, payment_method, payment_note, payment_screenshot, created_label, paid_at_label)
+         VALUES (?, ?, ?, ?, ?, ?, 'Court 1', 'Pending', 'Manual', ?, NULL, 0, ?, 'Unpaid', ?, ?, ?, 'Just now', NULL)`,
+        [nextId, customerId, cleanName, digits, dateKey, slotObj.time, fee, fee, method, note, cleanScreenshot],
+      );
+    }
+
+    const slotTimesSummary = matchedSlots.map((s) => s.time).join(', ');
     await conn.query(
       'INSERT INTO activities (id, title, detail, time_label, tone) VALUES (?, ?, ?, ?, ?)',
-      [makeId('A'), 'New website booking', `${cleanName} · ${dateKey}, ${matchedSlot.time}`, 'Just now', 'primary'],
+      [
+        makeId('A'),
+        'QR payment verification needed',
+        `${cleanName} · ${dateKey}, ${slotTimesSummary} (₹${totalFee})`,
+        'Just now',
+        'warning',
+      ],
     );
 
-    if (settingsRow?.booking_alerts) {
-      await conn.query(
-        'INSERT INTO notifications (id, title, body, time_label, is_read, type, booking_id) VALUES (?, ?, ?, ?, 0, ?, ?)',
-        [
-          makeId('N'),
-          'New website booking',
-          `${cleanName} (${digits}) booked Court 1 for ${dateKey}, ${matchedSlot.time} (₹${fee} Pay at Court).`,
-          'Just now',
-          'booking',
-          bookingId,
-        ],
-      );
-    }
+    await conn.query(
+      'INSERT INTO notifications (id, title, body, time_label, is_read, type, booking_id) VALUES (?, ?, ?, ?, 0, ?, ?)',
+      [
+        makeId('N'),
+        matchedSlots.length > 1
+          ? `Verify ${matchedSlots.length}-slot payment (₹${totalFee})`
+          : 'Verify payment screenshot',
+        `${cleanName} (${digits}) uploaded ₹${totalFee} UPI QR screenshot for ${dateKey}: ${slotTimesSummary}.${cleanUtr ? ` UTR: ${cleanUtr}.` : ''} Verify in Admin App to confirm.`,
+        'Just now',
+        'payment',
+        createdIds[0],
+      ],
+    );
 
-    const [insertedRows] = await conn.query('SELECT * FROM bookings WHERE id = ?', [bookingId]);
+    const [insertedRows] = await conn.query(
+      'SELECT * FROM bookings WHERE id IN (?) ORDER BY id ASC',
+      [createdIds],
+    );
     await conn.commit();
 
-    const mapped = mapBooking(insertedRows[0]);
+    const sanitizedList = insertedRows.map((row) =>
+      sanitizeCustomerBooking(mapBooking(row), todayKey, currentHour),
+    );
     return {
-      booking: sanitizeCustomerBooking(mapped, todayKey, currentHour),
+      booking: sanitizedList[0],
+      bookings: sanitizedList,
+      totalAmount: totalFee,
       customerToken: signCustomerToken(digits),
     };
   } catch (err) {
@@ -448,8 +528,11 @@ async function loginCustomerWithPassword({ phone, password }) {
     throw new AppError(400, 'Please enter your password (minimum 6 characters).');
   }
 
-  const [custRows] = await pool.query('SELECT id, name, phone, email, password_hash FROM customers');
-  const existing = custRows.find((c) => normalizeTenDigitPhone(c.phone) === digits);
+  const [custRows] = await pool.query(
+    "SELECT id, name, phone, email, password_hash FROM customers WHERE phone = ? OR RIGHT(REPLACE(REPLACE(phone, ' ', ''), '-', ''), 10) = ? LIMIT 1",
+    [digits, digits],
+  );
+  const existing = custRows[0] || null;
   if (!existing) {
     throw new AppError(401, 'No account found with this mobile number. Please create an account.');
   }

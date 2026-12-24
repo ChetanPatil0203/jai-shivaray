@@ -59,16 +59,27 @@ export function formatShortChip(dateKey) {
 export function buildWhatsAppBookingUrl(phoneRaw, booking, courtInfo) {
   const digits = String(phoneRaw || '8956320427').replace(/\D/g, '');
   const waNumber = digits.length === 10 ? `91${digits}` : digits;
+  const displayIds = booking.displayIds || booking.id;
+  const displayTimes = booking.displayTimes || booking.time;
+  const displayTotal = Number(booking.totalAmount || booking.amount || 300);
+  const statusTitle =
+    booking.status === 'Pending'
+      ? 'Payment Screenshot Uploaded (Pending Verification) ⏳'
+      : 'Booking Confirmed ✅';
   const text = [
     `*Jai Shivaray Kelivanam Badminton Court*`,
-    `Booking Confirmed ✅`,
-    `Booking ID: *${booking.id}*`,
-    `Player: ${booking.customer}`,
+    statusTitle,
+    `Booking ID: *${displayIds}*`,
+    `Player: ${booking.customer} (${booking.phone || ''})`,
     `Date: ${formatReadableDate(booking.date)}`,
-    `Time: ${booking.time}`,
+    `Time: ${displayTimes}`,
     `Court: ${booking.court || 'Court 1'}`,
-    `Amount: ₹${booking.amount} (${booking.paymentLabel || 'Pay at Court'} - ${booking.paymentStatusLabel || 'Pending'})`,
+    `Amount: ₹${displayTotal} (${booking.paymentLabel || 'UPI QR Payment'} - ${booking.paymentStatusLabel || 'Verification Pending'})`,
+    booking.paymentNote ? `Note: ${booking.paymentNote}` : '',
     `Address: ${courtInfo?.address || 'Service Road, beside Jain Mandir and behind Gujral Petrol Pump, Dadawadi, Jalgaon'}`,
-  ].join('\n');
+    booking.status === 'Pending' ? 'Please verify my payment screenshot attached here & confirm my slot.' : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
   return `https://wa.me/${waNumber}?text=${encodeURIComponent(text)}`;
 }

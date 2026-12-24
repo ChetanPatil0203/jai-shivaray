@@ -87,9 +87,11 @@ export default function BookSlotPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [lastUpdated, setLastUpdated] = useState('');
-  const [pickedTime, setPickedTime] = useState(
-    selectedSlot?.date === selectedDate ? selectedSlot?.time : '',
-  );
+  const [pickedTimes, setPickedTimes] = useState(() => {
+    if (selectedSlot?.date !== selectedDate) return [];
+    if (Array.isArray(selectedSlot?.times) && selectedSlot.times.length) return selectedSlot.times;
+    return selectedSlot?.time ? [selectedSlot.time] : [];
+  });
 
   const loadAvailability = useCallback(async (dateKey, { silent = false } = {}) => {
     if (!silent) setLoading(true);
@@ -102,10 +104,12 @@ export default function BookSlotPage() {
       setLastUpdated(
         new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
       );
-      setPickedTime((currentPicked) => {
-        const match = list.find((s) => s.time === currentPicked);
-        return match && match.selectable ? currentPicked : '';
-      });
+      setPickedTimes((currentPicked) =>
+        currentPicked.filter((t) => {
+          const match = list.find((s) => s.time === t);
+          return Boolean(match && match.selectable);
+        }),
+      );
     } catch (err) {
       setError(
         err?.message || 'Unable to load live court availability. Please refresh and try again.',
@@ -127,6 +131,27 @@ export default function BookSlotPage() {
     return { available, booked, blocked, past };
   }, [slots]);
 
+  const orderedPickedTimes = useMemo(() => {
+    const orderMap = new Map(slots.map((s) => [s.time, s.hour]));
+    return [...pickedTimes].sort((a, b) => (orderMap.get(a) ?? 99) - (orderMap.get(b) ?? 99));
+  }, [pickedTimes, slots]);
+
+  const totalSelectedAmount = orderedPickedTimes.length * pricePerHour;
+
+  const toggleSlotTime = (timeStr) => {
+    setPickedTimes((prev) => {
+      if (prev.includes(timeStr)) {
+        return prev.filter((t) => t !== timeStr);
+      }
+      if (prev.length >= 6) {
+        setError('You can select up to 6 slots in one booking.');
+        return prev;
+      }
+      setError('');
+      return [...prev, timeStr];
+    });
+  };
+
   const handleDateChange = (nextDate) => {
     if (!nextDate) return;
     if (nextDate < todayKey) {
@@ -135,7 +160,7 @@ export default function BookSlotPage() {
       return;
     }
     setSelectedDate(nextDate);
-    setPickedTime('');
+    setPickedTimes([]);
   };
 
   const scrollDates = (direction) => {
@@ -145,11 +170,13 @@ export default function BookSlotPage() {
   };
 
   const handleContinue = () => {
-    if (!pickedTime) return;
+    if (!orderedPickedTimes.length) return;
     const payload = {
       date: selectedDate,
-      time: pickedTime,
-      amount: pricePerHour,
+      times: orderedPickedTimes,
+      time: orderedPickedTimes.join(', '),
+      durationHours: orderedPickedTimes.length,
+      amount: totalSelectedAmount,
       court: 'Court 1',
     };
     setSelectedSlot(payload);
@@ -457,8 +484,8 @@ export default function BookSlotPage() {
               </div>
 
               <div style={{ fontSize: '0.84rem', color: 'var(--muted)', fontWeight: 700 }}>
-                Fee: <strong style={{ color: 'var(--navy)' }}>₹{pricePerHour} / hour</strong> ·
-                Duration: <strong style={{ color: 'var(--navy)' }}>1 Hour</strong>
+                Fee: <strong style={{ color: 'var(--navy)' }}>₹{pricePerHour} / hour</strong> · Tap
+                1 or more slots to book multiple hours
                 {lastUpdated ? ` · Synced ${lastUpdated}` : ''}
               </div>
             </div>
@@ -542,7 +569,7 @@ export default function BookSlotPage() {
 
                       <div className="slots-grid">
                         {groupSlots.map((slot) => {
-                          const isSelected = pickedTime === slot.time;
+                          const isSelected = pickedTimes.includes(slot.time);
                           const statusClass = isSelected
                             ? 'selected'
                             : slot.selectable
@@ -582,7 +609,7 @@ export default function BookSlotPage() {
                               key={slot.time}
                               type="button"
                               disabled={!slot.selectable}
-                              onClick={() => setPickedTime(slot.time)}
+                              onClick={() => toggleSlotTime(slot.time)}
                               className={`slot-card ${statusClass}`}
                             >
                               <div className="slot-time">{slot.time}</div>
@@ -632,7 +659,7 @@ export default function BookSlotPage() {
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.35 }}
-            className={`booking-sticky-bar${pickedTime ? ' has-selection' : ''}`}
+            className={`booking-sticky-bar${orderedPickedTimes.length ? ' has-selection' : ''}`}
           >
             <div className="booking-sticky-brand">
               <MiniShuttleSvg />
@@ -655,9 +682,11 @@ export default function BookSlotPage() {
                       letterSpacing: '0.04em',
                     }}
                   >
-                    Selected Slot
+                    {orderedPickedTimes.length > 1
+                      ? `Selected Slots (${orderedPickedTimes.length})`
+                      : 'Selected Slot'}
                   </div>
-                  {pickedTime ? (
+                  {orderedPickedTimes.length ? (
                     <div
                       style={{
                         display: 'flex',
@@ -668,15 +697,26 @@ export default function BookSlotPage() {
                       }}
                     >
                       <strong style={{ color: 'var(--navy)', fontSize: '0.96rem' }}>
-                        {formatReadableDate(selectedDate)} · {pickedTime}
+                        {formatReadableDate(selectedDate)} · {orderedPickedTimes.join(', ')}
                       </strong>
-                      <span className="pill-badge badge-navy" style={{ padding: '3px 9px', fontSize: '0.72rem' }}>
-                        1 Hour
+                      <span
+                        className="pill-badge badge-navy"
+                        style={{ padding: '3px 9px', fontSize: '0.72rem' }}
+                      >
+                        {orderedPickedTimes.length}{' '}
+                        {orderedPickedTimes.length === 1 ? 'Hour' : 'Hours'}
                       </span>
                     </div>
                   ) : (
-                    <div style={{ fontWeight: 700, color: 'var(--navy)', fontSize: '0.92rem', marginTop: 2 }}>
-                      Select any green Available slot above
+                    <div
+                      style={{
+                        fontWeight: 700,
+                        color: 'var(--navy)',
+                        fontSize: '0.92rem',
+                        marginTop: 2,
+                      }}
+                    >
+                      Tap 1 or more green Available slots above
                     </div>
                   )}
                 </div>
@@ -700,28 +740,31 @@ export default function BookSlotPage() {
                       lineHeight: 1.15,
                     }}
                   >
-                    ₹{pricePerHour}
+                    ₹{orderedPickedTimes.length ? totalSelectedAmount : pricePerHour}
                   </div>
                 </div>
               </div>
 
               <motion.button
-                whileHover={pickedTime ? { scale: 1.02 } : undefined}
-                whileTap={pickedTime ? { scale: 0.98 } : undefined}
+                whileHover={orderedPickedTimes.length ? { scale: 1.02 } : undefined}
+                whileTap={orderedPickedTimes.length ? { scale: 0.98 } : undefined}
                 type="button"
-                disabled={!pickedTime}
+                disabled={!orderedPickedTimes.length}
                 onClick={handleContinue}
                 className="btn btn-primary btn-lg booking-sticky-cta"
                 style={{
                   borderRadius: 999,
-                  background: pickedTime
+                  background: orderedPickedTimes.length
                     ? 'linear-gradient(135deg, #e51e2a 0%, #ff3b30 100%)'
                     : undefined,
                 }}
               >
                 {isLoggedIn ? (
                   <>
-                    <span>Continue</span>
+                    <span>
+                      Continue
+                      {orderedPickedTimes.length > 1 ? ` (${orderedPickedTimes.length})` : ''}
+                    </span>
                     <ArrowRight size={18} />
                   </>
                 ) : (

@@ -23,7 +23,7 @@ export const DEFAULT_COURT_SETTINGS = {
   slotDuration: '1 Hour',
   pricePerHour: 300,
   location: 'Service Road, beside Jain Mandir, behind Gujral Petrol Pump, Dadawadi, Jalgaon',
-  upiId: 'jaishivaray@upi',
+  upiId: 'Getepay.jjtsblqr1088776@axisbank',
 };
 
 export const DEFAULT_ADMIN_PROFILE = {

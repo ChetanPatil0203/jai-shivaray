@@ -6,12 +6,14 @@ import {
   Clock,
   MapPin,
   MessageCircle,
+  Share2,
   Ticket,
   UserRound,
   Wallet,
 } from 'lucide-react';
 import { useCourt } from '../context/CourtContext';
 import { buildWhatsAppBookingUrl, formatReadableDate } from '../utils/dates';
+import { dataUrlToFile } from '../utils/imageCompress';
 
 export default function ConfirmationPage() {
   const { courtInfo, lastConfirmedBooking } = useCourt();
@@ -50,6 +52,43 @@ export default function ConfirmationPage() {
   }
 
   const waUrl = buildWhatsAppBookingUrl(courtInfo.contactPhone, booking, courtInfo);
+  const isPendingVerification = booking.status === 'Pending';
+  const displayBookingIds = booking.displayIds || booking.id;
+  const displayTimes = booking.displayTimes || booking.time;
+  const displayTotal = Number(booking.totalAmount || booking.amount || 300);
+  const slotCount = Array.isArray(booking.batchBookings) ? booking.batchBookings.length : 1;
+
+  const handleShareScreenshotToWhatsApp = async () => {
+    const shareText = [
+      `Jai Shivaray Kelivanam Badminton Court`,
+      `Booking ID${slotCount > 1 ? 's' : ''}: ${displayBookingIds}`,
+      `Player: ${booking.customer} (${booking.phone || ''})`,
+      `Date: ${formatReadableDate(booking.date)}`,
+      `Slot${slotCount > 1 ? `s (${slotCount})` : ''}: ${displayTimes}`,
+      `Amount: ₹${displayTotal} (UPI QR Payment)`,
+      booking.paymentNote ? `Note: ${booking.paymentNote}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    try {
+      if (booking.paymentScreenshot && typeof navigator !== 'undefined' && navigator.share) {
+        const file = dataUrlToFile(booking.paymentScreenshot, `${booking.id}-payment.jpg`);
+        if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            files: [file],
+            title: `Payment Screenshot - ${booking.id}`,
+            text: shareText,
+          });
+          return;
+        }
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+    }
+
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
+  };
 
   return (
     <section className="section">
@@ -102,13 +141,23 @@ export default function ConfirmationPage() {
 
             <span
               className="pill-badge"
-              style={{ background: 'rgba(34, 197, 94, 0.2)', color: '#86EFAC', marginBottom: 10 }}
+              style={{
+                background: isPendingVerification ? 'rgba(255, 159, 28, 0.22)' : 'rgba(34, 197, 94, 0.2)',
+                color: isPendingVerification ? '#FDE68A' : '#86EFAC',
+                marginBottom: 10,
+              }}
             >
-              Confirmed · Synced with Court Desk
+              {isPendingVerification
+                ? 'Payment Proof Uploaded · Awaiting Admin Verification'
+                : 'Confirmed · Synced with Court Desk'}
             </span>
-            <h1 style={{ color: '#FFFFFF', fontSize: '2rem', marginTop: 6 }}>Booking Successful!</h1>
+            <h1 style={{ color: '#FFFFFF', fontSize: '2rem', marginTop: 6 }}>
+              {isPendingVerification ? 'Booking Submitted!' : 'Booking Successful!'}
+            </h1>
             <p style={{ color: 'rgba(255,255,255,0.82)', marginTop: 8 }}>
-              Your badminton court slot is reserved at {courtInfo.courtName}.
+              {isPendingVerification
+                ? `Your slot at ${courtInfo.courtName} is held while Admin verifies your UPI payment.`
+                : `Your badminton court slot is reserved at ${courtInfo.courtName}.`}
             </p>
           </div>
 
@@ -129,13 +178,19 @@ export default function ConfirmationPage() {
             >
               <div>
                 <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--muted)' }}>
-                  UNIQUE BOOKING ID
+                  {slotCount > 1 ? `UNIQUE BOOKING IDs (${slotCount} SLOTS)` : 'UNIQUE BOOKING ID'}
                 </div>
-                <div style={{ fontSize: '1.45rem', fontWeight: 900, color: 'var(--red)' }}>
-                  {booking.id}
+                <div style={{ fontSize: '1.35rem', fontWeight: 900, color: 'var(--red)' }}>
+                  {displayBookingIds}
                 </div>
               </div>
-              <span className="pill-badge badge-success">Status: {booking.status}</span>
+              <span
+                className={`pill-badge ${
+                  isPendingVerification ? 'badge-warning' : 'badge-success'
+                }`}
+              >
+                Status: {booking.status}
+              </span>
             </div>
 
             <div className="grid-2" style={{ gap: 16, marginBottom: 24 }}>
@@ -166,8 +221,10 @@ export default function ConfirmationPage() {
                   <Clock size={18} />
                 </div>
                 <div>
-                  <div style={{ fontSize: '0.76rem', color: 'var(--muted)' }}>Booking Time</div>
-                  <div style={{ fontWeight: 800, color: 'var(--navy)' }}>{booking.time}</div>
+                  <div style={{ fontSize: '0.76rem', color: 'var(--muted)' }}>
+                    {slotCount > 1 ? `Booking Times (${slotCount} Hours)` : 'Booking Time'}
+                  </div>
+                  <div style={{ fontWeight: 800, color: 'var(--navy)' }}>{displayTimes}</div>
                 </div>
               </div>
 
@@ -177,17 +234,56 @@ export default function ConfirmationPage() {
                 </div>
                 <div>
                   <div style={{ fontSize: '0.76rem', color: 'var(--muted)' }}>
-                    Amount · Pay at Court ({booking.method || 'Cash'})
+                    Total Amount · {booking.paymentLabel || 'UPI QR Payment'}
                   </div>
                   <div style={{ fontWeight: 800, color: 'var(--navy)' }}>
-                    ₹{booking.amount} ·{' '}
-                    <span style={{ color: 'var(--warning)' }}>
-                      {booking.paymentStatusLabel || 'Pending'}
+                    ₹{displayTotal} ·{' '}
+                    <span
+                      style={{
+                        color: booking.payment === 'Paid' ? 'var(--success)' : 'var(--warning)',
+                      }}
+                    >
+                      {booking.paymentStatusLabel || 'Verification Pending'}
                     </span>
                   </div>
                 </div>
               </div>
             </div>
+
+            {booking.paymentScreenshot ? (
+              <div
+                style={{
+                  background: '#F8FAFC',
+                  border: '1px solid var(--border)',
+                  borderRadius: 14,
+                  padding: 14,
+                  marginBottom: 20,
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: '0.82rem',
+                    fontWeight: 800,
+                    color: 'var(--navy)',
+                    marginBottom: 8,
+                  }}
+                >
+                  Uploaded Payment Proof (Sent to Admin App)
+                </div>
+                <img
+                  src={booking.paymentScreenshot}
+                  alt="Uploaded UPI Payment Screenshot"
+                  style={{
+                    width: '100%',
+                    maxHeight: 220,
+                    objectFit: 'contain',
+                    borderRadius: 10,
+                    background: '#FFFFFF',
+                    border: '1px solid var(--border)',
+                  }}
+                />
+              </div>
+            ) : null}
 
             <div
               style={{
@@ -208,15 +304,25 @@ export default function ConfirmationPage() {
             </div>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+              <button
+                type="button"
+                onClick={handleShareScreenshotToWhatsApp}
+                className="btn btn-whatsapp"
+                style={{ flex: '1 1 220px' }}
+              >
+                <Share2 size={18} />
+                Send Screenshot on WhatsApp
+              </button>
+
               <a
                 href={waUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="btn btn-whatsapp"
-                style={{ flex: '1 1 200px' }}
+                className="btn btn-outline"
+                style={{ flex: '1 1 180px' }}
               >
                 <MessageCircle size={18} />
-                WhatsApp Confirmation
+                Message Admin ({courtInfo.contactPhone || '8956320427'})
               </a>
 
               <Link to="/my-bookings" className="btn btn-navy" style={{ flex: '1 1 180px' }}>

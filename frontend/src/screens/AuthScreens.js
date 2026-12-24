@@ -302,6 +302,11 @@ export function LoginScreen({ navigation }) {
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
+  // Pre-warm cloud server while user enters credentials
+  useEffect(() => {
+    api.health().catch(() => {});
+  }, []);
+
   const handleLogin = async () => {
     const cleanUsername = username.trim();
     if (!cleanUsername) {
@@ -324,11 +329,11 @@ export function LoginScreen({ navigation }) {
       const remoteRes = await api.login(cleanUsername, password);
       if (remoteRes?.token) {
         setAuthToken(remoteRes.token);
-        setSyncHint('Syncing court bookings from cloud...');
-        await syncWithBackend({ silent: false });
         clearTimeout(hintTimer);
         setSyncHint('');
         setLoading(false);
+        // Sync bookings smoothly in background without blocking Login transition
+        syncWithBackend({ silent: true });
         navigation.replace('Main');
         return;
       }

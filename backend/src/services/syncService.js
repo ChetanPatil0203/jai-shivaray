@@ -189,8 +189,8 @@ async function syncFromDevice(adminId, payload = {}) {
 
       await conn.query(
         `INSERT INTO bookings
-          (id, customer_id, customer_name, phone, booking_date, time_slot, court, status, source, court_fee, addons_json, addons_total, amount, payment_status, payment_method, payment_note, created_label, paid_at_label)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          (id, customer_id, customer_name, phone, booking_date, time_slot, court, status, source, court_fee, addons_json, addons_total, amount, payment_status, payment_method, payment_note, payment_screenshot, created_label, paid_at_label)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            customer_id = VALUES(customer_id),
            customer_name = VALUES(customer_name),
@@ -202,6 +202,7 @@ async function syncFromDevice(adminId, payload = {}) {
            payment_status = VALUES(payment_status),
            payment_method = VALUES(payment_method),
            payment_note = VALUES(payment_note),
+           payment_screenshot = COALESCE(VALUES(payment_screenshot), payment_screenshot),
            paid_at_label = VALUES(paid_at_label)`,
         [
           targetId,
@@ -220,6 +221,7 @@ async function syncFromDevice(adminId, payload = {}) {
           paymentStatus,
           paymentMethod,
           b.paymentNote || null,
+          b.paymentScreenshot ? String(b.paymentScreenshot) : null,
           String(b.createdAt || 'Just now'),
           b.paidAt || null,
         ],

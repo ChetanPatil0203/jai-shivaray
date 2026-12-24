@@ -139,6 +139,7 @@ async function initializeDatabase() {
   await ensureColumn('bookings', 'court_fee', 'court_fee INT NOT NULL DEFAULT 300 AFTER source');
   await ensureColumn('bookings', 'addons_json', 'addons_json TEXT NULL AFTER court_fee');
   await ensureColumn('bookings', 'addons_total', 'addons_total INT NOT NULL DEFAULT 0 AFTER addons_json');
+  await ensureColumn('bookings', 'payment_screenshot', 'payment_screenshot LONGTEXT NULL AFTER payment_note');
 
   await migrateLegacyDates();
   await seedIfEmpty(pool);

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
@@ -164,7 +164,13 @@ export function CustomerLoginPage() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [slowHint, setSlowHint] = useState('');
   const [error, setError] = useState('');
+
+  // Wake cloud server silently while user fills mobile & password
+  useEffect(() => {
+    publicApi.getInfo().catch(() => {});
+  }, []);
 
   const handlePasswordLogin = async (e) => {
     e.preventDefault();
@@ -179,7 +185,11 @@ export function CustomerLoginPage() {
     }
 
     setError('');
+    setSlowHint('');
     setLoading(true);
+    const slowTimer = setTimeout(() => {
+      setSlowHint('Connecting to cloud server (first request after sleep may take ~15s)...');
+    }, 2000);
     try {
       const res = await publicApi.loginWithPassword({ phone: digits, password });
       if (res?.token) {
@@ -189,6 +199,8 @@ export function CustomerLoginPage() {
     } catch (err) {
       setError(err?.message || 'Unable to login. Check mobile number and password.');
     } finally {
+      clearTimeout(slowTimer);
+      setSlowHint('');
       setLoading(false);
     }
   };
@@ -289,6 +301,20 @@ export function CustomerLoginPage() {
                 <Lock size={17} />
                 {loading ? 'Logging in...' : 'Login'}
               </button>
+
+              {slowHint ? (
+                <p
+                  style={{
+                    textAlign: 'center',
+                    fontSize: '0.8rem',
+                    color: 'var(--muted)',
+                    marginTop: 10,
+                    fontWeight: 600,
+                  }}
+                >
+                  {slowHint}
+                </p>
+              ) : null}
             </form>
 
             <div

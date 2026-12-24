@@ -139,6 +139,7 @@ function mapBooking(row) {
     payment: row.payment_status,
     method: row.payment_method,
     paymentNote: row.payment_note || '',
+    paymentScreenshot: row.payment_screenshot || '',
     createdAt: row.created_label,
     paidAt: row.paid_at_label || undefined,
   };

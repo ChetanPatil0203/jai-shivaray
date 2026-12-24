@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS bookings (
   payment_status ENUM('Paid', 'Unpaid') NOT NULL DEFAULT 'Unpaid',
   payment_method ENUM('Cash', 'Online / QR') NOT NULL DEFAULT 'Cash',
   payment_note VARCHAR(255) NULL,
+  payment_screenshot LONGTEXT NULL,
   created_label VARCHAR(60) NOT NULL DEFAULT 'Just now',
   paid_at_label VARCHAR(60) NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,

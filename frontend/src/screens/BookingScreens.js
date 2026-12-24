@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   FlatList,
+  Image,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -170,6 +171,10 @@ export function BookingsScreen({ navigation }) {
             <Badge value={booking.payment} />
             {booking.payment === 'Paid' ? (
               <Text style={styles.methodHint}>{booking.method}</Text>
+            ) : booking.paymentScreenshot ? (
+              <Text style={[styles.methodHint, { color: colors.saffron, fontWeight: '800' }]}>
+                Screenshot · Verify
+              </Text>
             ) : null}
           </View>
         </View>
@@ -382,9 +387,17 @@ export function BookingsScreen({ navigation }) {
 }
 
 export function BookingDetailsScreen({ route, navigation }) {
-  const { bookings, courtSettings, confirmBooking, cancelBooking, updateBookingAddons } = useApp();
+  const {
+    bookings,
+    courtSettings,
+    confirmBooking,
+    verifyWebsitePayment,
+    cancelBooking,
+    updateBookingAddons,
+  } = useApp();
   const booking = bookings.find((b) => b.id === route.params?.id);
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
+  const [proofModalOpen, setProofModalOpen] = useState(false);
   const [whatsappDraft, setWhatsappDraft] = useState(null);
   const [receiptModalOpen, setReceiptModalOpen] = useState(Boolean(route.params?.showReceipt));
   const [receiptOverrideStatus, setReceiptOverrideStatus] = useState(null);
@@ -588,6 +601,38 @@ export function BookingDetailsScreen({ route, navigation }) {
         </View>
       </Card>
 
+      {/* Customer Uploaded UPI Payment Screenshot Proof */}
+      {booking.paymentScreenshot ? (
+        <Card style={styles.proofCard}>
+          <View style={styles.proofHeaderRow}>
+            <View style={styles.proofIconWrap}>
+              <QrCode size={18} color={colors.red} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.sectionLabel}>Payment Screenshot Proof</Text>
+              <Text style={styles.paySub}>
+                {booking.paymentNote || 'Uploaded by customer via Website UPI QR'}
+              </Text>
+            </View>
+            <Badge value={booking.payment === 'Paid' ? 'Paid' : 'Pending'} />
+          </View>
+
+          <Pressable
+            onPress={() => setProofModalOpen(true)}
+            style={({ pressed }) => [styles.proofImgWrap, pressed && { opacity: 0.9 }]}
+          >
+            <Image
+              source={{ uri: booking.paymentScreenshot }}
+              style={styles.proofThumbImg}
+              resizeMode="contain"
+            />
+            <View style={styles.proofZoomPill}>
+              <Text style={styles.proofZoomText}>Tap to View Full Screenshot</Text>
+            </View>
+          </Pressable>
+        </Card>
+      ) : null}
+
       {/* Court Add-Ons (Feather Shuttle) */}
       {booking.status !== 'Cancelled' ? (
         <Card style={{ marginTop: 14 }}>
@@ -692,22 +737,40 @@ export function BookingDetailsScreen({ route, navigation }) {
       {/* Status Actions */}
       <View style={{ gap: 10, marginTop: 18 }}>
         {booking.status === 'Pending' ? (
-          <Button
-            title="Confirm & Send Receipt Image"
-            icon={CheckCircle2}
-            variant="success"
-            onPress={() => {
-              confirmBooking(booking.id);
-              setFeedback('Booking confirmed and locked on court schedule.');
-              setReceiptOverrideStatus('Confirmed');
-              setReceiptModalOpen(true);
-            }}
-          />
+          booking.paymentScreenshot && booking.payment !== 'Paid' ? (
+            <Button
+              title={`Verify Payment & Confirm (₹${booking.amount})`}
+              icon={CheckCircle2}
+              variant="success"
+              onPress={() => {
+                verifyWebsitePayment(booking.id);
+                setFeedback('UPI payment verified as Paid and booking confirmed!');
+                setReceiptOverrideStatus('Confirmed');
+                setReceiptModalOpen(true);
+              }}
+            />
+          ) : (
+            <Button
+              title="Confirm & Send Receipt Image"
+              icon={CheckCircle2}
+              variant="success"
+              onPress={() => {
+                confirmBooking(booking.id);
+                setFeedback('Booking confirmed and locked on court schedule.');
+                setReceiptOverrideStatus('Confirmed');
+                setReceiptModalOpen(true);
+              }}
+            />
+          )
         ) : null}
 
         {booking.status !== 'Cancelled' ? (
           <Button
-            title="Cancel Booking"
+            title={
+              booking.status === 'Pending' && booking.paymentScreenshot
+                ? 'Reject Fake Screenshot & Cancel Slot'
+                : 'Cancel Booking'
+            }
             icon={XCircle}
             variant="danger"
             onPress={() => setConfirmCancelOpen(true)}
@@ -824,6 +887,38 @@ export function BookingDetailsScreen({ route, navigation }) {
         textMessage={buildWhatsappText('confirm', receiptOverrideStatus)}
         onFeedback={(msg) => setFeedback(msg)}
       />
+
+      {/* Fullscreen Payment Screenshot Viewer */}
+      <Modal
+        transparent
+        visible={proofModalOpen && Boolean(booking.paymentScreenshot)}
+        animationType="fade"
+        onRequestClose={() => setProofModalOpen(false)}
+      >
+        <View style={styles.proofModalBackdrop}>
+          <Pressable
+            onPress={() => setProofModalOpen(false)}
+            style={styles.proofCloseBtn}
+            hitSlop={10}
+          >
+            <X size={22} color={colors.white} />
+          </Pressable>
+          {booking.paymentScreenshot ? (
+            <Image
+              source={{ uri: booking.paymentScreenshot }}
+              style={styles.proofFullImg}
+              resizeMode="contain"
+            />
+          ) : null}
+          <Button
+            title="Close"
+            variant="outline"
+            small
+            onPress={() => setProofModalOpen(false)}
+            style={{ marginTop: 14, width: 160, backgroundColor: colors.white }}
+          />
+        </View>
+      </Modal>
     </Screen>
   );
 }
@@ -1565,4 +1660,73 @@ const styles = StyleSheet.create({
   },
   addonsTotalLbl: { color: colors.navy, fontSize: 12, fontWeight: '700' },
   addonsTotalVal: { color: colors.red, fontSize: 13, fontWeight: '900' },
+
+  proofCard: {
+    marginTop: 14,
+    borderColor: colors.redBorder,
+    backgroundColor: colors.white,
+  },
+  proofHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 12,
+  },
+  proofIconWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: colors.lightRed,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  proofImgWrap: {
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+    overflow: 'hidden',
+    alignItems: 'center',
+    padding: 8,
+  },
+  proofThumbImg: {
+    width: '100%',
+    height: 220,
+    borderRadius: 10,
+  },
+  proofZoomPill: {
+    marginTop: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 99,
+    backgroundColor: colors.navy,
+  },
+  proofZoomText: {
+    color: colors.white,
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  proofModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(7, 19, 41, 0.92)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 16,
+  },
+  proofCloseBtn: {
+    position: 'absolute',
+    top: 44,
+    right: 20,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 10,
+  },
+  proofFullImg: {
+    width: '100%',
+    height: '72%',
+  },
 });

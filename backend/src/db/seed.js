@@ -40,7 +40,7 @@ async function seedIfEmpty(pool) {
         '1 Hour',
         300,
         'Service Road, beside Jain Mandir, behind Gujral Petrol Pump, Dadawadi, Jalgaon',
-        'jaishivaray@upi',
+        'Getepay.jjtsblqr1088776@axisbank',
         'English',
         1,
         1,
