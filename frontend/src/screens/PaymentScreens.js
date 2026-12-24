@@ -1,26 +1,37 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   Modal,
-  Platform,
   Pressable,
-  ScrollView,
-  Share,
+  RefreshControl,
   StyleSheet,
   Text,
+  TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import {
+  ArrowDownRight,
+  ArrowLeft,
+  ArrowUpRight,
   Banknote,
   CalendarDays,
   CheckCircle2,
-  ClipboardCheck,
-  Copy,
-  CreditCard,
+  ChevronLeft,
+  ChevronRight,
+  Clock3,
   IndianRupee,
-  MessageCircle,
+  MoreVertical,
   QrCode,
-  TrendingUp,
+  Search,
+  SlidersHorizontal,
+  UserRound,
+  UsersRound,
+  Wallet,
+  X,
 } from 'lucide-react-native';
 import {
   Badge,
@@ -29,411 +40,1046 @@ import {
   Chip,
   EmptyState,
   Input,
-  ProgressBar,
   RedHeader,
   Screen,
-  SearchBox,
   TicketDivider,
   ToastBanner,
 } from '../components/ui';
 import { useApp } from '../context/AppContext';
 import { formatDateDisplay, toDateKey } from '../utils/dates';
-import { openWhatsAppChat } from '../utils/whatsapp';
-import { colors, shadow } from '../theme';
+import { shadow } from '../theme';
+
+const PALETTE = {
+  bg: '#F5F7FC',
+  card: '#FFFFFF',
+  red: '#E7192D',
+  redDark: '#C81123',
+  redSoft: '#FDE8EA',
+  navy: '#172B55',
+  muted: '#77839A',
+  lightBlue: '#EAF2FF',
+  cashBg: '#E5F8EC',
+  cashText: '#16A34A',
+  qrBg: '#E7F0FF',
+  qrText: '#2563EB',
+  pendingBg: '#FFF2D9',
+  pendingText: '#D97706',
+  border: '#E8ECF4',
+};
+
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const CAL_HEADERS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+
+function parseDateKey(dateKey) {
+  const [y, m, d] = String(dateKey || '').split('-').map(Number);
+  if (!y || !m || !d) return new Date();
+  return new Date(y, m - 1, d);
+}
+
+function shiftDateKey(dateKey, deltaDays) {
+  const dt = parseDateKey(dateKey);
+  dt.setDate(dt.getDate() + deltaDays);
+  return toDateKey(0, dt);
+}
+
+function formatReadableCardDate(dateKey) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateKey || ''))) {
+    return formatDateDisplay(dateKey);
+  }
+  const [y, m, d] = String(dateKey).split('-').map(Number);
+  return `${d} ${MONTH_SHORT[(m || 1) - 1]} ${y}`;
+}
+
+function getCurrentWeekBounds(todayKey) {
+  const dt = parseDateKey(todayKey);
+  const dow = dt.getDay(); // 0=Sun..6=Sat
+  const diffToMonday = dow === 0 ? -6 : 1 - dow;
+  const startDt = new Date(dt);
+  startDt.setDate(dt.getDate() + diffToMonday);
+  const endDt = new Date(startDt);
+  endDt.setDate(startDt.getDate() + 6);
+  return { start: toDateKey(0, startDt), end: toDateKey(0, endDt) };
+}
+
+function getMonthBounds(year, monthIndex) {
+  const mm = String(monthIndex + 1).padStart(2, '0');
+  const lastDay = new Date(year, monthIndex + 1, 0).getDate();
+  return {
+    start: `${year}-${mm}-01`,
+    end: `${year}-${mm}-${String(lastDay).padStart(2, '0')}`,
+  };
+}
+
+function buildCalendarWeeks(year, monthIndex) {
+  const firstDayDow = new Date(year, monthIndex, 1).getDay();
+  const totalDays = new Date(year, monthIndex + 1, 0).getDate();
+  const cells = [];
+  for (let i = 0; i < firstDayDow; i += 1) cells.push(null);
+  for (let day = 1; day <= totalDays; day += 1) {
+    const mm = String(monthIndex + 1).padStart(2, '0');
+    const dd = String(day).padStart(2, '0');
+    cells.push({ day, key: `${year}-${mm}-${dd}` });
+  }
+  while (cells.length % 7 !== 0) cells.push(null);
+  const weeks = [];
+  for (let i = 0; i < cells.length; i += 7) {
+    weeks.push(cells.slice(i, i + 7));
+  }
+  return weeks;
+}
+
+function SoftBlueGradientBackdrop() {
+  return (
+    <Svg style={StyleSheet.absoluteFill} preserveAspectRatio="none" viewBox="0 0 100 100">
+      <Defs>
+        <LinearGradient id="collectionLightGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+          <Stop offset="0%" stopColor="#FFFFFF" />
+          <Stop offset="58%" stopColor="#F5F9FF" />
+          <Stop offset="100%" stopColor="#EAF2FF" />
+        </LinearGradient>
+      </Defs>
+      <Rect x="0" y="0" width="100" height="100" fill="url(#collectionLightGrad)" />
+    </Svg>
+  );
+}
+
+function SubtleShuttleWatermark() {
+  return (
+    <View style={styles.shuttleWatermark} pointerEvents="none">
+      <Svg width={60} height={60} viewBox="0 0 64 64" fill="none">
+        <Path
+          d="M18 12L29 41H35L46 12L38 15L32 10L26 15L18 12Z"
+          fill="#93B4E8"
+          fillOpacity="0.28"
+        />
+        <Path
+          d="M27 42H37V48C37 51 34.8 53.5 32 53.5C29.2 53.5 27 51 27 48V42Z"
+          fill="#7CA0DC"
+          fillOpacity="0.34"
+        />
+      </Svg>
+    </View>
+  );
+}
 
 export function PaymentsScreen({ navigation }) {
-  const { bookings, courtSettings, updatePayment } = useApp();
-  const [filter, setFilter] = useState('All');
-  const [query, setQuery] = useState('');
-  const [feedback, setFeedback] = useState('');
-  const [tallyOpen, setTallyOpen] = useState(false);
+  const { width } = useWindowDimensions();
+  const isSmallPhone = width < 365;
+  const hPad = isSmallPhone ? 12 : 16;
+
+  const { bookings, syncing, syncWithBackend, updatePayment } = useApp();
 
   const todayKey = toDateKey(0);
+  const [dateFilter, setDateFilter] = useState('Today'); // 'Today' | 'This Week' | 'This Month' | 'Custom'
+  const [customFrom, setCustomFrom] = useState(todayKey);
+  const [customTo, setCustomTo] = useState(todayKey);
+  const [rangeModalOpen, setRangeModalOpen] = useState(false);
+  const [selectingField, setSelectingField] = useState('from'); // 'from' | 'to'
+  const [calMonth, setCalMonth] = useState(() => {
+    const dt = new Date();
+    return { year: dt.getFullYear(), monthIndex: dt.getMonth() };
+  });
 
-  const activeBookings = useMemo(
-    () => bookings.filter((b) => b.status !== 'Cancelled'),
-    [bookings],
+  // Search & Payment Filters
+  const [query, setQuery] = useState('');
+  const [showFilters, setShowFilters] = useState(true);
+  const [paymentFilter, setPaymentFilter] = useState('All'); // 'All' | 'Paid' | 'Unpaid' | 'Cash' | 'Online / QR'
+  const [feedback, setFeedback] = useState('');
+
+  // Quick Record / Action Bottom Sheet Modal
+  const [actionItem, setActionItem] = useState(null);
+
+  useFocusEffect(
+    useCallback(() => {
+      syncWithBackend({ silent: true });
+    }, [syncWithBackend]),
   );
 
-  const todayCollected = useMemo(
-    () =>
-      activeBookings
-        .filter((b) => b.date === todayKey && b.payment === 'Paid')
-        .reduce((sum, b) => sum + b.amount, 0),
-    [activeBookings, todayKey],
-  );
-
-  const totalPending = useMemo(
-    () =>
-      activeBookings
-        .filter((b) => b.payment === 'Unpaid')
-        .reduce((sum, b) => sum + b.amount, 0),
-    [activeBookings],
-  );
-
-  const cashTotal = useMemo(
-    () =>
-      activeBookings
-        .filter((b) => b.payment === 'Paid' && b.method === 'Cash')
-        .reduce((sum, b) => sum + b.amount, 0),
-    [activeBookings],
-  );
-
-  const qrTotal = useMemo(
-    () =>
-      activeBookings
-        .filter((b) => b.payment === 'Paid' && b.method === 'Online / QR')
-        .reduce((sum, b) => sum + b.amount, 0),
-    [activeBookings],
-  );
-
-  const paidTotal = cashTotal + qrTotal;
-  const cashPct = paidTotal > 0 ? Math.round((cashTotal / paidTotal) * 100) : 50;
-  const monthlyCollection = paidTotal;
-
-  const todayTally = useMemo(() => {
-    const todayActive = activeBookings.filter((b) => b.date === todayKey);
-    const todayCash = todayActive
-      .filter((b) => b.payment === 'Paid' && b.method === 'Cash')
-      .reduce((s, b) => s + b.amount, 0);
-    const todayQr = todayActive
-      .filter((b) => b.payment === 'Paid' && b.method === 'Online / QR')
-      .reduce((s, b) => s + b.amount, 0);
-    const todayUnpaidList = todayActive.filter((b) => b.payment === 'Unpaid');
-    const todayPending = todayUnpaidList.reduce((s, b) => s + b.amount, 0);
-    const todayCancelled = bookings.filter((b) => b.date === todayKey && b.status === 'Cancelled').length;
-
-    const lines = [
-      `📊 *Day Closing Tally — ${courtSettings.shortName}*`,
-      `📅 *Date:* Today (${new Date().toLocaleDateString('en-IN')})`,
-      `🏸 *Active Bookings:* ${todayActive.length} (${todayCancelled} cancelled)`,
-      '',
-      `💵 *Cash Collected:* ₹${todayCash.toLocaleString('en-IN')}`,
-      `📱 *Online / QR Collected:* ₹${todayQr.toLocaleString('en-IN')}`,
-      `✅ *Total Collected:* ₹${(todayCash + todayQr).toLocaleString('en-IN')}`,
-      `⏳ *Pending Dues:* ₹${todayPending.toLocaleString('en-IN')}`,
-    ];
-    if (todayUnpaidList.length) {
-      lines.push('', '*Pending Players:*');
-      todayUnpaidList.forEach((b) => {
-        lines.push(`• ${b.customer} (${b.time}) — ₹${b.amount}`);
-      });
+  // Compute active date range + equivalent previous date range cleanly
+  const periodMeta = useMemo(() => {
+    if (dateFilter === 'Today') {
+      const yesterday = shiftDateKey(todayKey, -1);
+      return {
+        title: 'Daily Collection',
+        subLabel: '(Today)',
+        start: todayKey,
+        end: todayKey,
+        prevStart: yesterday,
+        prevEnd: yesterday,
+        prevLabel: 'than Yesterday',
+      };
     }
+    if (dateFilter === 'This Week') {
+      const { start, end } = getCurrentWeekBounds(todayKey);
+      return {
+        title: 'Weekly Collection',
+        subLabel: `(${formatReadableCardDate(start)} – ${formatReadableCardDate(end)})`,
+        start,
+        end,
+        prevStart: shiftDateKey(start, -7),
+        prevEnd: shiftDateKey(end, -7),
+        prevLabel: 'than Last Week',
+      };
+    }
+    if (dateFilter === 'This Month') {
+      const dt = parseDateKey(todayKey);
+      const { start, end } = getMonthBounds(dt.getFullYear(), dt.getMonth());
+      const prevDt = new Date(dt.getFullYear(), dt.getMonth() - 1, 1);
+      const prevBounds = getMonthBounds(prevDt.getFullYear(), prevDt.getMonth());
+      return {
+        title: 'Monthly Collection',
+        subLabel: `(${MONTH_NAMES[dt.getMonth()]} ${dt.getFullYear()})`,
+        start,
+        end,
+        prevStart: prevBounds.start,
+        prevEnd: prevBounds.end,
+        prevLabel: 'than Last Month',
+      };
+    }
+    const orderedStart = customFrom <= customTo ? customFrom : customTo;
+    const orderedEnd = customFrom <= customTo ? customTo : customFrom;
+    const spanDays =
+      Math.max(
+        1,
+        Math.round(
+          (parseDateKey(orderedEnd).getTime() - parseDateKey(orderedStart).getTime()) / 86400000,
+        ) + 1,
+      );
     return {
-      todayCash,
-      todayQr,
-      todayTotal: todayCash + todayQr,
-      todayPending,
-      todayUnpaidList,
-      todayCancelled,
-      activeCount: todayActive.length,
-      message: lines.join('\n'),
+      title: 'Period Collection',
+      subLabel: `(${formatReadableCardDate(orderedStart)} – ${formatReadableCardDate(orderedEnd)})`,
+      start: orderedStart,
+      end: orderedEnd,
+      prevStart: shiftDateKey(orderedStart, -spanDays),
+      prevEnd: shiftDateKey(orderedStart, -1),
+      prevLabel: 'than Prev Period',
     };
-  }, [activeBookings, bookings, courtSettings.shortName, todayKey]);
+  }, [dateFilter, todayKey, customFrom, customTo]);
 
-  const filtered = useMemo(
+  // Bookings in active date range (active court ledger excludes cancelled slots)
+  const rangeBookings = useMemo(
     () =>
-      bookings.filter((b) => {
-        const method = b.method || 'Cash';
-        const matchFilter =
-          filter === 'All' || b.payment === filter || method === filter;
-        const matchQuery = `${b.customer} ${b.id} ${b.time}`
-          .toLowerCase()
-          .includes(query.trim().toLowerCase());
-        return matchFilter && matchQuery;
-      }),
-    [bookings, filter, query],
+      bookings.filter(
+        (b) => b.status !== 'Cancelled' && b.date >= periodMeta.start && b.date <= periodMeta.end,
+      ),
+    [bookings, periodMeta.start, periodMeta.end],
   );
 
-  const counts = useMemo(
-    () => ({
-      All: bookings.length,
-      Unpaid: activeBookings.filter((b) => b.payment === 'Unpaid').length,
-      Paid: activeBookings.filter((b) => b.payment === 'Paid').length,
-    }),
-    [bookings.length, activeBookings],
-  );
+  // Previous equivalent period total (shown ONLY when historical records exist)
+  const previousPeriodPaidTotal = useMemo(() => {
+    const prevRows = bookings.filter(
+      (b) =>
+        b.status !== 'Cancelled' &&
+        b.payment === 'Paid' &&
+        b.date >= periodMeta.prevStart &&
+        b.date <= periodMeta.prevEnd,
+    );
+    return prevRows.reduce((sum, b) => sum + Number(b.amount || 0), 0);
+  }, [bookings, periodMeta.prevStart, periodMeta.prevEnd]);
 
-  const quickMarkPaid = (item, selectedMethod) => {
-    updatePayment(item.id, {
-      payment: 'Paid',
-      method: selectedMethod,
-      note: `Paid after match (${selectedMethod})`,
+  // Dynamic metrics from real range bookings
+  const metrics = useMemo(() => {
+    const nonCancelled = rangeBookings.filter((b) => b.status !== 'Cancelled');
+    const paidRows = nonCancelled.filter((b) => b.payment === 'Paid');
+    const unpaidRows = nonCancelled.filter((b) => b.payment === 'Unpaid');
+
+    const cashTotal = paidRows
+      .filter((b) => (b.method || 'Cash') === 'Cash')
+      .reduce((sum, b) => sum + Number(b.amount || 0), 0);
+    const qrTotal = paidRows
+      .filter((b) => b.method === 'Online / QR')
+      .reduce((sum, b) => sum + Number(b.amount || 0), 0);
+    const totalCollected = cashTotal + qrTotal;
+
+    const growthPct =
+      previousPeriodPaidTotal > 0
+        ? Math.round(((totalCollected - previousPeriodPaidTotal) / previousPeriodPaidTotal) * 100)
+        : null;
+
+    return {
+      totalCollected,
+      cashTotal,
+      qrTotal,
+      growthPct,
+      totalBookingsCount: nonCancelled.length,
+      paidCount: paidRows.length,
+      pendingCount: unpaidRows.length,
+    };
+  }, [rangeBookings, previousPeriodPaidTotal]);
+
+  const filterCounts = useMemo(() => {
+    const nonCancelled = rangeBookings.filter((b) => b.status !== 'Cancelled');
+    return {
+      All: rangeBookings.length,
+      Paid: nonCancelled.filter((b) => b.payment === 'Paid').length,
+      Unpaid: nonCancelled.filter((b) => b.payment === 'Unpaid').length,
+      Cash: rangeBookings.filter((b) => (b.method || 'Cash') === 'Cash').length,
+      'Online / QR': rangeBookings.filter((b) => b.method === 'Online / QR').length,
+    };
+  }, [rangeBookings]);
+
+  // Combined Search + Payment Filter on active period bookings
+  const filteredList = useMemo(() => {
+    const cleanQ = query.trim().toLowerCase();
+    return rangeBookings.filter((b) => {
+      const method = b.method || 'Cash';
+      const matchFilter =
+        paymentFilter === 'All' ||
+        (paymentFilter === 'Paid' && b.payment === 'Paid' && b.status !== 'Cancelled') ||
+        (paymentFilter === 'Unpaid' && b.payment === 'Unpaid' && b.status !== 'Cancelled') ||
+        (paymentFilter === 'Cash' && method === 'Cash') ||
+        (paymentFilter === 'Online / QR' && method === 'Online / QR');
+
+      if (!matchFilter) return false;
+      if (!cleanQ) return true;
+
+      const readableDate = formatReadableCardDate(b.date);
+      return `${b.customer} ${b.id} ${b.date} ${readableDate} ${b.time}`
+        .toLowerCase()
+        .includes(cleanQ);
     });
-    setFeedback(`${item.customer} (${item.id}) marked Paid via ${selectedMethod} · ₹${item.amount}.`);
+  }, [rangeBookings, paymentFilter, query]);
+
+  const handleMarkPaid = (bookingItem, chosenMethod) => {
+    if (!bookingItem) return;
+    if (bookingItem.status === 'Cancelled') {
+      setFeedback(`Booking ${bookingItem.id} is cancelled and cannot be marked paid.`);
+      setActionItem(null);
+      return;
+    }
+    if (bookingItem.payment === 'Paid') {
+      setFeedback(`Booking ${bookingItem.id} is already recorded as Paid (${bookingItem.method}).`);
+      setActionItem(null);
+      return;
+    }
+    updatePayment(bookingItem.id, {
+      payment: 'Paid',
+      method: chosenMethod,
+      note: `Recorded at court (${chosenMethod})`,
+    });
+    setActionItem(null);
+    setFeedback(`${bookingItem.customer} (${bookingItem.id}) marked Paid via ${chosenMethod} · ₹${bookingItem.amount}.`);
   };
 
-  const renderPayment = ({ item }) => {
+  const handleSelectFilterTab = (tabName) => {
+    if (tabName === 'Custom') {
+      setSelectingField('from');
+      setRangeModalOpen(true);
+      return;
+    }
+    setDateFilter(tabName);
+  };
+
+  const calendarWeeks = useMemo(
+    () => buildCalendarWeeks(calMonth.year, calMonth.monthIndex),
+    [calMonth.year, calMonth.monthIndex],
+  );
+
+  const shiftCalMonth = (delta) => {
+    setCalMonth((prev) => {
+      const dt = new Date(prev.year, prev.monthIndex + delta, 1);
+      return { year: dt.getFullYear(), monthIndex: dt.getMonth() };
+    });
+  };
+
+  const handleCalendarDayPick = (dateKey) => {
+    if (selectingField === 'from') {
+      setCustomFrom(dateKey);
+      if (dateKey > customTo) setCustomTo(dateKey);
+      setSelectingField('to');
+    } else {
+      if (dateKey < customFrom) {
+        setCustomTo(customFrom);
+        setCustomFrom(dateKey);
+      } else {
+        setCustomTo(dateKey);
+      }
+      setDateFilter('Custom');
+      setRangeModalOpen(false);
+    }
+  };
+
+  const renderPaymentCard = ({ item }) => {
     const isPaid = item.payment === 'Paid';
     const isQr = item.method === 'Online / QR';
-    const canCollect = !isPaid && item.status !== 'Cancelled';
+
     return (
-      <Card
+      <Pressable
         onPress={() => navigation.navigate('PaymentDetails', { id: item.id })}
-        style={styles.paymentCardWrap}
+        style={({ pressed }) => [styles.paymentItemCard, pressed && { opacity: 0.92 }]}
       >
-        <View style={styles.paymentRow}>
-          <View
-            style={[
-              styles.methodBox,
-              { backgroundColor: isPaid ? colors.successSoft : colors.warningSoft },
-            ]}
-          >
-            {isQr ? (
-              <QrCode size={20} color={isPaid ? colors.success : '#B45309'} />
-            ) : (
-              <Banknote size={20} color={isPaid ? colors.success : '#B45309'} />
-            )}
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.customerName}>{item.customer}</Text>
-            <Text style={styles.metaText}>
-              {item.id} · {formatDateDisplay(item.date)} · {item.time}
-            </Text>
-            <Text style={styles.methodLabel}>
-              {isPaid ? `Paid · ${item.method || 'Cash'}` : 'Pay after match (Unpaid)'}
-            </Text>
-          </View>
-          <View style={{ alignItems: 'flex-end', gap: 5 }}>
-            <Text style={styles.amountVal}>₹{item.amount}</Text>
-            <Badge value={item.payment} />
-          </View>
+        {/* Left Avatar Circle */}
+        <View style={styles.itemAvatarCircle}>
+          <UserRound size={20} color={PALETTE.navy} strokeWidth={2.2} />
         </View>
 
-        {canCollect ? (
-          <View style={styles.quickCollectBar}>
-            <Text style={styles.quickCollectLabel}>Mark Paid:</Text>
+        {/* Middle Info */}
+        <View style={styles.itemCenterCol}>
+          <Text style={styles.itemCustomerName} numberOfLines={1} maxFontSizeMultiplier={1.15}>
+            {item.customer}
+          </Text>
+          <View style={styles.itemMetaLine}>
+            <CalendarDays size={12} color={PALETTE.muted} />
+            <Text style={styles.itemMetaText} numberOfLines={1} maxFontSizeMultiplier={1.12}>
+              {formatReadableCardDate(item.date)} · {item.time}
+            </Text>
+          </View>
+          <Text style={styles.itemBookingId} numberOfLines={1} maxFontSizeMultiplier={1.12}>
+            Booking ID: {item.id}
+          </Text>
+        </View>
+
+        {/* Right Amount + Method/Status Pills + Menu */}
+        <View style={styles.itemRightCol}>
+          <View style={styles.itemAmountRow}>
+            <Text style={styles.itemAmountVal} maxFontSizeMultiplier={1.15}>
+              ₹{Number(item.amount || 0).toLocaleString('en-IN')}
+            </Text>
             <Pressable
-              onPress={() => quickMarkPaid(item, 'Cash')}
-              style={({ pressed }) => [styles.quickCashBtn, pressed && { opacity: 0.78 }]}
+              onPress={() => setActionItem(item)}
+              hitSlop={8}
+              style={styles.moreDotsBtn}
+              accessibilityLabel="Payment options"
             >
-              <Banknote size={13} color={colors.success} />
-              <Text style={styles.quickCashText}>Cash</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => quickMarkPaid(item, 'Online / QR')}
-              style={({ pressed }) => [styles.quickQrBtn, pressed && { opacity: 0.78 }]}
-            >
-              <QrCode size={13} color={colors.red} />
-              <Text style={styles.quickQrText}>Online / QR</Text>
+              <MoreVertical size={17} color={PALETTE.muted} />
             </Pressable>
           </View>
-        ) : null}
-      </Card>
+
+          <View style={styles.itemPillsRow}>
+            <View
+              style={[
+                styles.miniBadgePill,
+                { backgroundColor: isQr ? PALETTE.qrBg : PALETTE.cashBg },
+              ]}
+            >
+              {isQr ? (
+                <QrCode size={11} color={PALETTE.qrText} strokeWidth={2.4} />
+              ) : (
+                <Banknote size={11} color={PALETTE.cashText} strokeWidth={2.4} />
+              )}
+              <Text
+                style={[
+                  styles.miniBadgeText,
+                  { color: isQr ? PALETTE.qrText : PALETTE.cashText },
+                ]}
+                maxFontSizeMultiplier={1.1}
+              >
+                {isQr ? 'Online QR' : 'Cash'}
+              </Text>
+            </View>
+
+            <View
+              style={[
+                styles.miniBadgePill,
+                { backgroundColor: isPaid ? PALETTE.cashBg : PALETTE.pendingBg },
+              ]}
+            >
+              {isPaid ? (
+                <CheckCircle2 size={11} color={PALETTE.cashText} strokeWidth={2.5} />
+              ) : (
+                <Clock3 size={11} color={PALETTE.pendingText} strokeWidth={2.5} />
+              )}
+              <Text
+                style={[
+                  styles.miniBadgeText,
+                  { color: isPaid ? PALETTE.cashText : PALETTE.pendingText },
+                ]}
+                maxFontSizeMultiplier={1.1}
+              >
+                {isPaid ? 'Paid' : 'Unpaid'}
+              </Text>
+            </View>
+          </View>
+        </View>
+      </Pressable>
     );
   };
 
   return (
-    <Screen
-      scroll={false}
-      topColor={colors.red}
-      contentStyle={{ paddingHorizontal: 0, paddingTop: 0 }}
-      header={
-        <RedHeader
-          title="Payments"
-          subtitle="Pay-at-court Cash & Online / QR ledger"
-        />
-      }
-    >
-      <FlatList
-        data={filtered}
-        keyExtractor={(item) => item.id}
-        renderItem={renderPayment}
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.listPad}
-        ListHeaderComponent={
-          <View style={styles.headerBlock}>
-            <ToastBanner message={feedback} onDismiss={() => setFeedback('')} />
-            {/* Daily & Monthly + Pending Cards */}
-            <View style={styles.summaryRow}>
-              <View style={styles.redSummaryCard}>
-                <Text style={styles.redCardLabel}>DAILY COLLECTION</Text>
-                <Text style={styles.redCardVal}>
-                  ₹{todayCollected.toLocaleString('en-IN')}
-                </Text>
-                <View style={styles.monthRow}>
-                  <TrendingUp size={13} color={colors.red} />
-                  <Text style={styles.monthText}>
-                    Monthly: ₹{monthlyCollection.toLocaleString('en-IN')}
-                  </Text>
-                </View>
-              </View>
+    <SafeAreaView style={styles.safeArea} edges={['top']}>
+      {/* Red Brand Header */}
+      <View style={[styles.paymentsHeader, { paddingHorizontal: hPad }]}>
+        <Pressable
+          onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate('Home'))}
+          style={({ pressed }) => [styles.headerIconBtn, pressed && { opacity: 0.78 }]}
+          accessibilityLabel="Go back"
+        >
+          <ArrowLeft size={20} color="#FFFFFF" strokeWidth={2.5} />
+        </Pressable>
 
-              <Card style={styles.pendingCard}>
-                <View style={styles.pendingIcon}>
-                  <IndianRupee size={18} color="#B45309" />
-                </View>
-                <Text style={styles.pendingVal}>
-                  ₹{totalPending.toLocaleString('en-IN')}
-                </Text>
-                <Text style={styles.pendingLabel}>Pending Dues</Text>
-              </Card>
-            </View>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.headerTitle} numberOfLines={1} maxFontSizeMultiplier={1.15}>
+            Payments
+          </Text>
+          <Text
+            style={styles.headerSubtitle}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
+            maxFontSizeMultiplier={1.15}
+          >
+            Pay-at-court Cash & Online / QR Ledger
+          </Text>
+        </View>
 
-            {/* Cash vs Online / QR Split */}
-            <Card style={styles.splitCard}>
-              <View style={styles.splitHead}>
-                <Text style={styles.splitTitle}>Collection Split (Recorded Paid)</Text>
-                <Text style={styles.splitTotal}>₹{paidTotal.toLocaleString('en-IN')}</Text>
-              </View>
-              <ProgressBar
-                percent={cashPct}
-                color={colors.success}
-                trackColor={colors.red}
-                height={8}
-              />
-              <View style={styles.splitLegend}>
-                <View style={styles.legendItem}>
-                  <View style={[styles.dot, { backgroundColor: colors.success }]} />
-                  <Text style={styles.legendText}>
-                    Cash: ₹{cashTotal.toLocaleString('en-IN')} ({cashPct}%)
-                  </Text>
-                </View>
-                <View style={styles.legendItem}>
-                  <View style={[styles.dot, { backgroundColor: colors.red }]} />
-                  <Text style={styles.legendText}>
-                    Online / QR: ₹{qrTotal.toLocaleString('en-IN')} ({100 - cashPct}%)
-                  </Text>
-                </View>
-              </View>
-            </Card>
+        <Pressable
+          onPress={() => {
+            setSelectingField('from');
+            setRangeModalOpen(true);
+          }}
+          style={({ pressed }) => [styles.headerIconBtn, pressed && { opacity: 0.78 }]}
+          accessibilityLabel="Open custom date picker"
+        >
+          <CalendarDays size={20} color="#FFFFFF" strokeWidth={2.2} />
+        </Pressable>
+      </View>
 
-            <View style={styles.courtNote}>
-              <CreditCard size={15} color={colors.red} />
-              <Text style={styles.courtNoteText}>
-                Players pay at the court. Tap any booking below to record Cash or QR payment.
-              </Text>
-              <Pressable onPress={() => setTallyOpen(true)} style={styles.tallyPill}>
-                <ClipboardCheck size={14} color={colors.white} />
-                <Text style={styles.tallyPillText}>Day Tally</Text>
-              </Pressable>
-            </View>
-
-            <SearchBox
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Search customer, booking ID, or time"
+      <View style={styles.bodyContainer}>
+        <FlatList
+          data={filteredList}
+          keyExtractor={(item) => item.id}
+          renderItem={renderPaymentCard}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={syncing}
+              onRefresh={() => syncWithBackend({ silent: false })}
+              colors={[PALETTE.red]}
+              tintColor={PALETTE.red}
             />
+          }
+          contentContainerStyle={[
+            styles.listPad,
+            {
+              paddingHorizontal: hPad,
+              maxWidth: width >= 640 ? 680 : undefined,
+              width: '100%',
+              alignSelf: 'center',
+            },
+          ]}
+          ListHeaderComponent={
+            <View>
+              <ToastBanner message={feedback} onDismiss={() => setFeedback('')} />
 
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.chipsRow}
-            >
-              {['All', 'Unpaid', 'Paid', 'Cash', 'Online / QR'].map((f) => (
-                <Chip
-                  key={f}
-                  label={f}
-                  count={counts[f]}
-                  active={filter === f}
-                  onPress={() => setFilter(f)}
-                />
-              ))}
-            </ScrollView>
-          </View>
-        }
-        ListEmptyComponent={
-          <EmptyState
-            title="No payment records found"
-            body="Try selecting another payment filter or clearing the search box."
-          />
-        }
-      />
+              {/* 4 Daily Tally Date Filter Tabs */}
+              <View style={styles.tabsRow}>
+                {['Today', 'This Week', 'This Month', 'Custom'].map((tab) => {
+                  const active = dateFilter === tab;
+                  return (
+                    <Pressable
+                      key={tab}
+                      onPress={() => handleSelectFilterTab(tab)}
+                      style={({ pressed }) => [
+                        styles.filterTabPill,
+                        active ? styles.filterTabPillActive : styles.filterTabPillIdle,
+                        pressed && { opacity: 0.85 },
+                      ]}
+                    >
+                      <View style={styles.tabInnerRow}>
+                        <Text
+                          style={[
+                            styles.filterTabText,
+                            active && styles.filterTabTextActive,
+                            isSmallPhone && { fontSize: 11 },
+                          ]}
+                          numberOfLines={1}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.82}
+                          maxFontSizeMultiplier={1.12}
+                        >
+                          {tab}
+                        </Text>
+                        {tab === 'Custom' ? (
+                          <CalendarDays
+                            size={12}
+                            color={active ? '#FFFFFF' : PALETTE.navy}
+                            strokeWidth={2.2}
+                          />
+                        ) : null}
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </View>
 
-      {/* Today's Closing Tally Modal */}
+              {/* Selected Custom Date Range Bar */}
+              {dateFilter === 'Custom' ? (
+                <View style={styles.customRangeBar}>
+                  <Pressable
+                    onPress={() => {
+                      setSelectingField('from');
+                      setRangeModalOpen(true);
+                    }}
+                    style={styles.customDateBox}
+                  >
+                    <Text style={styles.customDateLbl}>From Date</Text>
+                    <Text style={styles.customDateVal}>{formatReadableCardDate(customFrom)}</Text>
+                  </Pressable>
+                  <Text style={styles.customRangeArrow}>→</Text>
+                  <Pressable
+                    onPress={() => {
+                      setSelectingField('to');
+                      setRangeModalOpen(true);
+                    }}
+                    style={styles.customDateBox}
+                  >
+                    <Text style={styles.customDateLbl}>To Date</Text>
+                    <Text style={styles.customDateVal}>{formatReadableCardDate(customTo)}</Text>
+                  </Pressable>
+                </View>
+              ) : null}
+
+              {/* Light White-to-Light-Blue Collection Summary Card */}
+              <View style={styles.collectionCard}>
+                <SoftBlueGradientBackdrop />
+                <SubtleShuttleWatermark />
+
+                <View style={styles.collectionInner}>
+                  {/* Left: Icon + Title + Total + Growth */}
+                  <View style={styles.collectionLeftCol}>
+                    <View style={styles.collectionHeadRow}>
+                      <View style={styles.walletCircle}>
+                        <Wallet size={18} color={PALETTE.red} strokeWidth={2.3} />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text
+                          style={styles.collectionTitle}
+                          numberOfLines={1}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.85}
+                          maxFontSizeMultiplier={1.15}
+                        >
+                          {periodMeta.title}
+                        </Text>
+                        <Text
+                          style={styles.collectionSub}
+                          numberOfLines={1}
+                          maxFontSizeMultiplier={1.12}
+                        >
+                          {periodMeta.subLabel}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <Text
+                      style={[styles.collectionTotalAmt, isSmallPhone && { fontSize: 27 }]}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.75}
+                      maxFontSizeMultiplier={1.15}
+                    >
+                      ₹{metrics.totalCollected.toLocaleString('en-IN')}
+                    </Text>
+
+                    {metrics.growthPct !== null ? (
+                      <View style={styles.growthRow}>
+                        {metrics.growthPct >= 0 ? (
+                          <ArrowUpRight size={14} color={PALETTE.cashText} strokeWidth={2.6} />
+                        ) : (
+                          <ArrowDownRight size={14} color={PALETTE.red} strokeWidth={2.6} />
+                        )}
+                        <Text
+                          style={[
+                            styles.growthText,
+                            { color: metrics.growthPct >= 0 ? PALETTE.cashText : PALETTE.red },
+                          ]}
+                          numberOfLines={1}
+                          maxFontSizeMultiplier={1.12}
+                        >
+                          {metrics.growthPct >= 0 ? `+${metrics.growthPct}%` : `${metrics.growthPct}%`}{' '}
+                          <Text style={{ color: PALETTE.navy, fontWeight: '600' }}>
+                            {periodMeta.prevLabel}
+                          </Text>
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+
+                  <View style={styles.collectionVertDiv} />
+
+                  {/* Right: Cash + Online / QR Split Columns */}
+                  <View style={styles.collectionRightCol}>
+                    <View style={styles.splitStatCol}>
+                      <View style={[styles.splitIconCircle, { backgroundColor: PALETTE.cashBg }]}>
+                        <Banknote size={16} color={PALETTE.cashText} strokeWidth={2.3} />
+                      </View>
+                      <Text style={styles.splitColLabel} maxFontSizeMultiplier={1.12}>
+                        Cash
+                      </Text>
+                      <Text
+                        style={styles.splitColVal}
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.78}
+                        maxFontSizeMultiplier={1.15}
+                      >
+                        ₹{metrics.cashTotal.toLocaleString('en-IN')}
+                      </Text>
+                    </View>
+
+                    <View style={styles.splitMiniDiv} />
+
+                    <View style={styles.splitStatCol}>
+                      <View style={[styles.splitIconCircle, { backgroundColor: PALETTE.qrBg }]}>
+                        <QrCode size={16} color={PALETTE.qrText} strokeWidth={2.3} />
+                      </View>
+                      <Text
+                        style={styles.splitColLabel}
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.82}
+                        maxFontSizeMultiplier={1.12}
+                      >
+                        Online / QR
+                      </Text>
+                      <Text
+                        style={styles.splitColVal}
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.78}
+                        maxFontSizeMultiplier={1.15}
+                      >
+                        ₹{metrics.qrTotal.toLocaleString('en-IN')}
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+              </View>
+
+              {/* 3 Compact Booking Summary Cards */}
+              <View style={styles.summaryTriplet}>
+                <View style={styles.summaryTripletCard}>
+                  <View style={[styles.summaryIconCircle, { backgroundColor: PALETTE.lightBlue }]}>
+                    <UsersRound size={16} color={PALETTE.qrText} strokeWidth={2.2} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text
+                      style={styles.summaryTripletLbl}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.76}
+                      maxFontSizeMultiplier={1.12}
+                    >
+                      Total Bookings
+                    </Text>
+                    <Text style={styles.summaryTripletVal} maxFontSizeMultiplier={1.15}>
+                      {metrics.totalBookingsCount}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.summaryTripletCard}>
+                  <View style={[styles.summaryIconCircle, { backgroundColor: PALETTE.cashBg }]}>
+                    <CheckCircle2 size={16} color={PALETTE.cashText} strokeWidth={2.3} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text
+                      style={styles.summaryTripletLbl}
+                      numberOfLines={1}
+                      maxFontSizeMultiplier={1.12}
+                    >
+                      Paid
+                    </Text>
+                    <Text style={styles.summaryTripletVal} maxFontSizeMultiplier={1.15}>
+                      {metrics.paidCount}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.summaryTripletCard}>
+                  <View style={[styles.summaryIconCircle, { backgroundColor: PALETTE.pendingBg }]}>
+                    <Clock3 size={16} color={PALETTE.pendingText} strokeWidth={2.3} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text
+                      style={styles.summaryTripletLbl}
+                      numberOfLines={1}
+                      maxFontSizeMultiplier={1.12}
+                    >
+                      Pending
+                    </Text>
+                    <Text style={styles.summaryTripletVal} maxFontSizeMultiplier={1.15}>
+                      {metrics.pendingCount}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+
+              {/* Search Input + Filter Sliders Icon */}
+              <View style={styles.searchActionRow}>
+                <View style={styles.searchInputWrap}>
+                  <Search size={17} color={PALETTE.navy} strokeWidth={2.2} />
+                  <TextInput
+                    value={query}
+                    onChangeText={setQuery}
+                    placeholder="Search by Name / Booking ID / Time..."
+                    placeholderTextColor={PALETTE.muted}
+                    style={styles.searchTextInput}
+                    maxFontSizeMultiplier={1.15}
+                  />
+                  {query ? (
+                    <Pressable onPress={() => setQuery('')} hitSlop={8}>
+                      <X size={16} color={PALETTE.muted} />
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                <Pressable
+                  onPress={() => setShowFilters((v) => !v)}
+                  style={({ pressed }) => [
+                    styles.filterSquareBtn,
+                    (showFilters || paymentFilter !== 'All') && styles.filterSquareBtnActive,
+                    pressed && { opacity: 0.85 },
+                  ]}
+                  accessibilityLabel="Toggle payment filters"
+                >
+                  <SlidersHorizontal
+                    size={18}
+                    color={showFilters || paymentFilter !== 'All' ? '#FFFFFF' : PALETTE.navy}
+                    strokeWidth={2.2}
+                  />
+                </Pressable>
+              </View>
+
+              {/* Combined Payment Filter Chips */}
+              {showFilters ? (
+                <View style={styles.paymentFilterChipsRow}>
+                  {['All', 'Paid', 'Unpaid', 'Cash', 'Online / QR'].map((opt) => {
+                    const active = paymentFilter === opt;
+                    return (
+                      <Pressable
+                        key={opt}
+                        onPress={() => setPaymentFilter(opt)}
+                        style={[
+                          styles.subFilterChip,
+                          active && styles.subFilterChipActive,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.subFilterChipText,
+                            active && styles.subFilterChipTextActive,
+                          ]}
+                          maxFontSizeMultiplier={1.12}
+                        >
+                          {opt} ({filterCounts[opt]})
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ) : null}
+            </View>
+          }
+          ListEmptyComponent={
+            <EmptyState
+              title="No payment records"
+              body="No bookings match the selected date range or payment filter."
+            />
+          }
+        />
+      </View>
+
+      {/* Custom Date Range Calendar Picker Modal */}
       <Modal
         transparent
-        visible={tallyOpen}
+        visible={rangeModalOpen}
         animationType="fade"
-        onRequestClose={() => setTallyOpen(false)}
+        onRequestClose={() => setRangeModalOpen(false)}
       >
         <View style={styles.modalBackdrop}>
           <Card style={styles.modalCard}>
-            <Text style={styles.tallyTitle}>Today’s Closing Tally</Text>
-            <Text style={styles.tallySub}>
-              {todayTally.activeCount} active · {todayTally.todayCancelled} cancelled today
-            </Text>
-
-            <View style={styles.tallyTotalBanner}>
-              <Text style={styles.tallyTotalLbl}>TOTAL COLLECTED TODAY</Text>
-              <Text style={styles.tallyTotalVal}>
-                ₹{todayTally.todayTotal.toLocaleString('en-IN')}
-              </Text>
-              <Text style={styles.tallyTotalBreak}>
-                Cash ₹{todayTally.todayCash.toLocaleString('en-IN')} + Online / QR ₹
-                {todayTally.todayQr.toLocaleString('en-IN')}
-              </Text>
-            </View>
-
-            <View style={styles.tallyGrid}>
-              <View style={[styles.tallyBox, { backgroundColor: colors.successSoft }]}>
-                <Text style={styles.tallyBoxLbl}>Cash</Text>
-                <Text style={[styles.tallyBoxVal, { color: colors.success }]}>
-                  ₹{todayTally.todayCash.toLocaleString('en-IN')}
+            <View style={styles.modalHeaderRow}>
+              <View>
+                <Text style={styles.modalTitle}>Select Custom Date Range</Text>
+                <Text style={styles.modalSubText}>
+                  Tap From Date, then tap To Date on calendar
                 </Text>
               </View>
-              <View style={[styles.tallyBox, { backgroundColor: colors.lightRed }]}>
-                <Text style={styles.tallyBoxLbl}>Online / QR</Text>
-                <Text style={[styles.tallyBoxVal, { color: colors.red }]}>
-                  ₹{todayTally.todayQr.toLocaleString('en-IN')}
-                </Text>
-              </View>
+              <Pressable onPress={() => setRangeModalOpen(false)} hitSlop={8}>
+                <X size={20} color={PALETTE.muted} />
+              </Pressable>
             </View>
 
-            <View style={styles.tallyPendingBox}>
-              <Text style={styles.tallyPendingHead}>
-                Pending Today: ₹{todayTally.todayPending.toLocaleString('en-IN')} (
-                {todayTally.todayUnpaidList.length})
+            {/* From / To Selector Tabs */}
+            <View style={styles.modalRangeRow}>
+              <Pressable
+                onPress={() => setSelectingField('from')}
+                style={[
+                  styles.modalRangeBox,
+                  selectingField === 'from' && styles.modalRangeBoxActive,
+                ]}
+              >
+                <Text style={styles.customDateLbl}>From Date</Text>
+                <Text style={styles.customDateVal}>{formatReadableCardDate(customFrom)}</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setSelectingField('to')}
+                style={[
+                  styles.modalRangeBox,
+                  selectingField === 'to' && styles.modalRangeBoxActive,
+                ]}
+              >
+                <Text style={styles.customDateLbl}>To Date</Text>
+                <Text style={styles.customDateVal}>{formatReadableCardDate(customTo)}</Text>
+              </Pressable>
+            </View>
+
+            <View style={styles.calNavRow}>
+              <Pressable onPress={() => shiftCalMonth(-1)} style={styles.calArrowBtn}>
+                <ChevronLeft size={18} color={PALETTE.navy} />
+              </Pressable>
+              <Text style={styles.calMonthLabel}>
+                {MONTH_NAMES[calMonth.monthIndex]} {calMonth.year}
               </Text>
-              {todayTally.todayUnpaidList.length ? (
-                todayTally.todayUnpaidList.map((b) => (
-                  <Text key={b.id} style={styles.tallyPendingItem}>
-                    • {b.customer} ({b.time}) — ₹{b.amount}
-                  </Text>
-                ))
-              ) : (
-                <Text style={styles.tallyPendingItem}>All today’s active bookings are settled!</Text>
-              )}
+              <Pressable onPress={() => shiftCalMonth(1)} style={styles.calArrowBtn}>
+                <ChevronRight size={18} color={PALETTE.navy} />
+              </Pressable>
             </View>
 
-            <Button
-              title="Send Tally on WhatsApp"
-              icon={MessageCircle}
-              variant="success"
-              small
-              onPress={async () => {
-                try {
-                  await openWhatsAppChat({ message: todayTally.message });
-                  setTallyOpen(false);
-                } catch {
-                  setFeedback('Could not open WhatsApp. Try Copy Text.');
-                }
-              }}
-              style={{ width: '100%', marginTop: 14 }}
-            />
-            <View style={styles.tallyActions}>
+            <View style={styles.calWeekRow}>
+              {CAL_HEADERS.map((lbl, idx) => (
+                <Text key={`${lbl}-${idx}`} style={styles.calDayHead}>
+                  {lbl}
+                </Text>
+              ))}
+            </View>
+
+            {calendarWeeks.map((week, wIdx) => (
+              <View key={`wk-${wIdx}`} style={styles.calWeekRow}>
+                {week.map((cell, cIdx) => {
+                  if (!cell) return <View key={`e-${wIdx}-${cIdx}`} style={styles.calCell} />;
+                  const rangeLo = customFrom <= customTo ? customFrom : customTo;
+                  const rangeHi = customFrom <= customTo ? customTo : customFrom;
+                  const isEdge = cell.key === rangeLo || cell.key === rangeHi;
+                  const isInRange = cell.key >= rangeLo && cell.key <= rangeHi;
+                  const hasRecord = bookings.some((b) => b.date === cell.key);
+
+                  return (
+                    <Pressable
+                      key={cell.key}
+                      onPress={() => handleCalendarDayPick(cell.key)}
+                      style={[
+                        styles.calCell,
+                        isInRange && !isEdge && styles.calCellInRange,
+                        isEdge && styles.calCellEdge,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.calCellNum,
+                          isEdge && { color: '#FFFFFF', fontWeight: '900' },
+                        ]}
+                      >
+                        {cell.day}
+                      </Text>
+                      {hasRecord ? (
+                        <View
+                          style={[
+                            styles.calDot,
+                            isEdge && { backgroundColor: '#FFFFFF' },
+                          ]}
+                        />
+                      ) : null}
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ))}
+
+            <View style={styles.modalActionsRow}>
               <Button
-                title="Copy Text"
-                icon={Copy}
+                title="Today Only"
                 variant="outline"
                 small
-                onPress={async () => {
-                  try {
-                    if (
-                      Platform.OS === 'web' &&
-                      typeof navigator !== 'undefined' &&
-                      navigator.clipboard?.writeText
-                    ) {
-                      await navigator.clipboard.writeText(todayTally.message);
-                      setTallyOpen(false);
-                      setFeedback('Today’s Closing Tally copied to clipboard!');
-                      return;
-                    }
-                    await Share.share({ message: todayTally.message });
-                    setTallyOpen(false);
-                  } catch {
-                    setTallyOpen(false);
-                  }
+                onPress={() => {
+                  setCustomFrom(todayKey);
+                  setCustomTo(todayKey);
+                  setDateFilter('Today');
+                  setRangeModalOpen(false);
+                }}
+                style={{ flex: 1 }}
+              />
+              <Button
+                title="Apply Range"
+                small
+                onPress={() => {
+                  setDateFilter('Custom');
+                  setRangeModalOpen(false);
+                }}
+                style={{ flex: 1 }}
+              />
+            </View>
+          </Card>
+        </View>
+      </Modal>
+
+      {/* Quick Mark Paid / Record Payment Sheet Modal */}
+      <Modal
+        transparent
+        visible={Boolean(actionItem)}
+        animationType="fade"
+        onRequestClose={() => setActionItem(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <Card style={styles.modalCard}>
+            <View style={styles.modalHeaderRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.modalTitle}>{actionItem?.customer}</Text>
+                <Text style={styles.modalSubText}>
+                  {actionItem?.id} · {formatReadableCardDate(actionItem?.date)} · {actionItem?.time} · ₹
+                  {actionItem?.amount}
+                </Text>
+              </View>
+              <Pressable onPress={() => setActionItem(null)} hitSlop={8}>
+                <X size={20} color={PALETTE.muted} />
+              </Pressable>
+            </View>
+
+            {actionItem?.payment === 'Paid' ? (
+              <View style={styles.alreadyPaidNotice}>
+                <CheckCircle2 size={18} color={PALETTE.cashText} />
+                <Text style={styles.alreadyPaidText}>
+                  Payment already recorded ({actionItem.method || 'Cash'}). Duplicate recording is
+                  blocked.
+                </Text>
+              </View>
+            ) : actionItem?.status === 'Cancelled' ? (
+              <View style={[styles.alreadyPaidNotice, { backgroundColor: '#FEF2F2' }]}>
+                <Text style={[styles.alreadyPaidText, { color: PALETTE.red }]}>
+                  Cancelled booking cannot be marked paid.
+                </Text>
+              </View>
+            ) : (
+              <View style={{ gap: 10, marginTop: 14 }}>
+                <Text style={styles.sheetPrompt}>Record court payment received from player:</Text>
+                <Button
+                  title={`Mark as Paid · Cash (₹${actionItem?.amount})`}
+                  icon={Banknote}
+                  variant="success"
+                  onPress={() => handleMarkPaid(actionItem, 'Cash')}
+                />
+                <Button
+                  title={`Mark as Paid · Online / QR (₹${actionItem?.amount})`}
+                  icon={QrCode}
+                  onPress={() => handleMarkPaid(actionItem, 'Online / QR')}
+                />
+              </View>
+            )}
+
+            <View style={styles.modalActionsRow}>
+              <Button
+                title="View Full Details"
+                variant="outline"
+                small
+                onPress={() => {
+                  const id = actionItem?.id;
+                  setActionItem(null);
+                  if (id) navigation.navigate('PaymentDetails', { id });
                 }}
                 style={{ flex: 1 }}
               />
@@ -441,14 +1087,14 @@ export function PaymentsScreen({ navigation }) {
                 title="Close"
                 variant="ghost"
                 small
-                onPress={() => setTallyOpen(false)}
+                onPress={() => setActionItem(null)}
                 style={{ flex: 1 }}
               />
             </View>
           </Card>
         </View>
       </Modal>
-    </Screen>
+    </SafeAreaView>
   );
 }
 
@@ -473,7 +1119,7 @@ export function PaymentDetailsScreen({ route, navigation }) {
   if (!payment) {
     return (
       <Screen
-        topColor={colors.red}
+        topColor={PALETTE.red}
         edges={['top', 'bottom']}
         header={<RedHeader title="Payment Not Found" back navigation={navigation} />}
       >
@@ -484,6 +1130,15 @@ export function PaymentDetailsScreen({ route, navigation }) {
 
   const handleSave = () => {
     const parsed = Math.max(0, Number(amountText) || payment.amount);
+    if (
+      payment.payment === status &&
+      payment.method === method &&
+      Number(payment.amount) === parsed &&
+      (payment.paymentNote || '') === note.trim()
+    ) {
+      setFeedback(`Payment status is already up to date (${status} · ${method}).`);
+      return;
+    }
     updatePayment(payment.id, {
       payment: status,
       method,
@@ -492,14 +1147,14 @@ export function PaymentDetailsScreen({ route, navigation }) {
     });
     setFeedback(
       status === 'Paid'
-        ? `Saved manually: ₹${parsed} Paid via ${method}.`
+        ? `Saved: ₹${parsed} Paid via ${method}.`
         : 'Updated payment status to Unpaid.',
     );
   };
 
   return (
     <Screen
-      topColor={colors.red}
+      topColor={PALETTE.red}
       edges={['top', 'bottom']}
       header={
         <RedHeader
@@ -516,7 +1171,7 @@ export function PaymentDetailsScreen({ route, navigation }) {
       {/* Receipt Hero Card */}
       <Card style={styles.receiptCard}>
         <View style={styles.receiptIcon}>
-          <IndianRupee size={28} color={colors.red} />
+          <IndianRupee size={28} color={PALETTE.red} />
         </View>
         <Text style={styles.receiptAmount}>₹{payment.amount}</Text>
         <Text style={styles.receiptCustomer}>{payment.customer}</Text>
@@ -524,12 +1179,12 @@ export function PaymentDetailsScreen({ route, navigation }) {
           {courtSettings.courtName} ({payment.court})
         </Text>
 
-        <TicketDivider notchColor={colors.background} />
+        <TicketDivider notchColor={PALETTE.bg} />
 
         <View style={styles.breakdown}>
           {[
             ['Booking ID', payment.id],
-            ['Date & Time', `${formatDateDisplay(payment.date)}, ${payment.time}`],
+            ['Date & Time', `${formatReadableCardDate(payment.date)}, ${payment.time}`],
             ['Booking Status', payment.status],
             ['Recorded Method', payment.method || 'Cash'],
             ['Payment Status', payment.payment],
@@ -556,8 +1211,8 @@ export function PaymentDetailsScreen({ route, navigation }) {
               onPress={() => setMethod(label)}
               style={[styles.methodChoice, active && styles.methodChoiceActive]}
             >
-              <Icon size={24} color={active ? colors.white : colors.red} />
-              <Text style={[styles.methodChoiceTitle, active && { color: colors.white }]}>
+              <Icon size={24} color={active ? '#FFFFFF' : PALETTE.red} />
+              <Text style={[styles.methodChoiceTitle, active && { color: '#FFFFFF' }]}>
                 {label}
               </Text>
               <Text style={[styles.methodChoiceSub, active && { color: '#FFE0E2' }]}>
@@ -582,7 +1237,7 @@ export function PaymentDetailsScreen({ route, navigation }) {
         ))}
       </View>
 
-      <Text style={styles.sectionHeading}>Manual Collection Details</Text>
+      <Text style={styles.sectionHeading}>Court Collection Details</Text>
       <Card>
         <Input
           label="Amount Received (₹)"
@@ -595,7 +1250,7 @@ export function PaymentDetailsScreen({ route, navigation }) {
           label="Note (Optional)"
           value={note}
           onChangeText={setNote}
-          placeholder="e.g. Paid after match, GPay / Counter Cash"
+          placeholder="e.g. Received at court counter"
           containerStyle={{ marginBottom: 0 }}
         />
       </Card>
@@ -615,7 +1270,7 @@ export function PaymentDetailsScreen({ route, navigation }) {
       <Text style={styles.sectionHeading}>Payment History</Text>
       <Card style={{ gap: 14 }}>
         <View style={styles.historyRow}>
-          <CalendarDays size={18} color={colors.red} />
+          <CalendarDays size={18} color={PALETTE.red} />
           <View style={{ flex: 1 }}>
             <Text style={styles.historyTitle}>Booking Created ({payment.source})</Text>
             <Text style={styles.historyTime}>{payment.createdAt || 'Today'}</Text>
@@ -623,7 +1278,7 @@ export function PaymentDetailsScreen({ route, navigation }) {
         </View>
         {payment.payment === 'Paid' ? (
           <View style={styles.historyRow}>
-            <CheckCircle2 size={18} color={colors.success} />
+            <CheckCircle2 size={18} color={PALETTE.cashText} />
             <View style={{ flex: 1 }}>
               <Text style={styles.historyTitle}>
                 ₹{payment.amount} Collected via {payment.method}
@@ -641,226 +1296,585 @@ export function PaymentDetailsScreen({ route, navigation }) {
 }
 
 const styles = StyleSheet.create({
-  listPad: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 28 },
-  headerBlock: { marginBottom: 4 },
-  summaryRow: { flexDirection: 'row', gap: 10, marginBottom: 12 },
-  redSummaryCard: {
-    flex: 1.55,
-    backgroundColor: colors.navy,
-    borderRadius: 20,
-    padding: 16,
-    ...shadow,
+  safeArea: {
+    flex: 1,
+    backgroundColor: PALETTE.red,
   },
-  redCardLabel: { color: 'rgba(255,255,255,0.72)', fontSize: 10, fontWeight: '800', letterSpacing: 1 },
-  redCardVal: { color: colors.white, fontSize: 27, fontWeight: '900', marginVertical: 6 },
-  monthRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  monthText: { color: 'rgba(255,255,255,0.88)', fontSize: 11, fontWeight: '700' },
-
-  pendingCard: { flex: 1, padding: 14, justifyContent: 'space-between' },
-  pendingIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 11,
-    backgroundColor: colors.warningSoft,
+  bodyContainer: {
+    flex: 1,
+    backgroundColor: PALETTE.bg,
+  },
+  paymentsHeader: {
+    backgroundColor: PALETTE.red,
+    paddingTop: 10,
+    paddingBottom: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  headerIconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.28)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  pendingVal: { color: colors.navy, fontSize: 19, fontWeight: '900', marginTop: 8 },
-  pendingLabel: { color: colors.muted, fontSize: 11, fontWeight: '700' },
+  headerTitle: {
+    color: '#FFFFFF',
+    fontSize: 21,
+    fontWeight: '900',
+    letterSpacing: -0.3,
+  },
+  headerSubtitle: {
+    color: 'rgba(255,255,255,0.9)',
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 1,
+  },
 
-  splitCard: { padding: 14, gap: 10, marginBottom: 12 },
-  splitHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  splitTitle: { color: colors.navy, fontSize: 13, fontWeight: '800' },
-  splitTotal: { color: colors.navy, fontSize: 14, fontWeight: '900' },
-  splitLegend: { flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 },
-  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  dot: { width: 8, height: 8, borderRadius: 4 },
-  legendText: { color: colors.muted, fontSize: 11, fontWeight: '700' },
+  listPad: {
+    paddingTop: 14,
+    paddingBottom: 24,
+  },
 
-  courtNote: {
+  /* 4 Filter Tabs */
+  tabsRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: colors.lightRed,
-    borderWidth: 1,
-    borderColor: colors.redBorder,
-    borderRadius: 12,
-    padding: 11,
+    gap: 7,
     marginBottom: 12,
   },
-  courtNoteText: { flex: 1, color: colors.navy, fontSize: 11, fontWeight: '600', lineHeight: 16 },
+  filterTabPill: {
+    flex: 1,
+    minHeight: 38,
+    borderRadius: 99,
+    paddingHorizontal: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+  },
+  filterTabPillActive: {
+    backgroundColor: PALETTE.red,
+    borderColor: PALETTE.red,
+  },
+  filterTabPillIdle: {
+    backgroundColor: PALETTE.lightBlue,
+    borderColor: '#DCE6F7',
+  },
+  tabInnerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  filterTabText: {
+    color: PALETTE.navy,
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  filterTabTextActive: {
+    color: '#FFFFFF',
+  },
 
-  chipsRow: { gap: 8, paddingVertical: 12 },
-
-  paymentCardWrap: { marginBottom: 10, padding: 14 },
-  paymentRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  quickCollectBar: {
+  /* Custom Date Strip */
+  customRangeBar: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginTop: 12,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
+    marginBottom: 12,
   },
-  quickCollectLabel: { color: colors.muted, fontSize: 11, fontWeight: '700', flex: 1 },
-  quickCashBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: 10,
-    backgroundColor: colors.successSoft,
+  customDateBox: {
+    flex: 1,
+    backgroundColor: PALETTE.card,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: colors.successBorder,
+    borderColor: PALETTE.border,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
   },
-  quickCashText: { color: colors.success, fontSize: 11, fontWeight: '800' },
-  quickQrBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: 10,
-    backgroundColor: colors.lightRed,
-    borderWidth: 1,
-    borderColor: colors.redBorder,
+  customDateLbl: {
+    color: PALETTE.muted,
+    fontSize: 10.5,
+    fontWeight: '700',
   },
-  quickQrText: { color: colors.red, fontSize: 11, fontWeight: '800' },
-  methodBox: { width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
-  customerName: { color: colors.navy, fontSize: 15, fontWeight: '800' },
-  metaText: { color: colors.muted, fontSize: 11, marginTop: 3 },
-  methodLabel: { color: colors.red, fontSize: 10, fontWeight: '800', marginTop: 4 },
-  amountVal: { color: colors.navy, fontSize: 16, fontWeight: '900' },
+  customDateVal: {
+    color: PALETTE.navy,
+    fontSize: 12.5,
+    fontWeight: '800',
+    marginTop: 2,
+  },
+  customRangeArrow: {
+    color: PALETTE.muted,
+    fontSize: 14,
+    fontWeight: '800',
+  },
 
+  /* Light Collection Card (White -> Light Blue Gradient) */
+  collectionCard: {
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#DCE6F7',
+    overflow: 'hidden',
+    position: 'relative',
+    marginBottom: 12,
+    ...shadow,
+  },
+  shuttleWatermark: {
+    position: 'absolute',
+    right: -6,
+    top: -4,
+    transform: [{ rotate: '14deg' }],
+  },
+  collectionInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 15,
+  },
+  collectionLeftCol: {
+    flex: 1.15,
+    paddingRight: 10,
+  },
+  collectionHeadRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+  },
+  walletCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: PALETTE.redSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  collectionTitle: {
+    color: PALETTE.navy,
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  collectionSub: {
+    color: PALETTE.muted,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  collectionTotalAmt: {
+    color: PALETTE.navy,
+    fontSize: 31,
+    fontWeight: '900',
+    letterSpacing: -0.7,
+    marginTop: 8,
+  },
+  growthRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    marginTop: 4,
+  },
+  growthText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  collectionVertDiv: {
+    width: 1,
+    height: 82,
+    backgroundColor: '#DDE6F5',
+    marginHorizontal: 8,
+  },
+  collectionRightCol: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+  },
+  splitStatCol: {
+    flex: 1,
+    alignItems: 'center',
+    paddingHorizontal: 2,
+  },
+  splitMiniDiv: {
+    width: 1,
+    height: 54,
+    backgroundColor: '#E3EAF7',
+  },
+  splitIconCircle: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 5,
+  },
+  splitColLabel: {
+    color: PALETTE.muted,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  splitColVal: {
+    color: PALETTE.navy,
+    fontSize: 16,
+    fontWeight: '900',
+    marginTop: 2,
+  },
+
+  /* 3 Summary Cards */
+  summaryTriplet: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 12,
+  },
+  summaryTripletCard: {
+    flex: 1,
+    backgroundColor: PALETTE.card,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+    paddingHorizontal: 10,
+    paddingVertical: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    ...shadow,
+  },
+  summaryIconCircle: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  summaryTripletLbl: {
+    color: PALETTE.muted,
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
+  summaryTripletVal: {
+    color: PALETTE.navy,
+    fontSize: 16.5,
+    fontWeight: '900',
+    marginTop: 1,
+  },
+
+  /* Search & Filter Bar */
+  searchActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 10,
+  },
+  searchInputWrap: {
+    flex: 1,
+    minHeight: 46,
+    backgroundColor: PALETTE.card,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  searchTextInput: {
+    flex: 1,
+    color: PALETTE.navy,
+    fontSize: 13,
+    fontWeight: '600',
+    paddingVertical: 8,
+  },
+  filterSquareBtn: {
+    width: 46,
+    height: 46,
+    borderRadius: 14,
+    backgroundColor: PALETTE.card,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterSquareBtnActive: {
+    backgroundColor: PALETTE.red,
+    borderColor: PALETTE.red,
+  },
+  paymentFilterChipsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+    marginBottom: 12,
+  },
+  subFilterChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 99,
+    backgroundColor: PALETTE.card,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+  },
+  subFilterChipActive: {
+    backgroundColor: PALETTE.navy,
+    borderColor: PALETTE.navy,
+  },
+  subFilterChipText: {
+    color: PALETTE.navy,
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  subFilterChipTextActive: {
+    color: '#FFFFFF',
+  },
+
+  /* Payment Cards */
+  paymentItemCard: {
+    backgroundColor: PALETTE.card,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+    padding: 13,
+    marginBottom: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    ...shadow,
+  },
+  itemAvatarCircle: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: PALETTE.lightBlue,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  itemCenterCol: {
+    flex: 1,
+    gap: 3,
+  },
+  itemCustomerName: {
+    color: PALETTE.navy,
+    fontSize: 14.5,
+    fontWeight: '800',
+  },
+  itemMetaLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  itemMetaText: {
+    color: PALETTE.muted,
+    fontSize: 11,
+    fontWeight: '600',
+    flexShrink: 1,
+  },
+  itemBookingId: {
+    color: PALETTE.muted,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  itemRightCol: {
+    alignItems: 'flex-end',
+    gap: 6,
+  },
+  itemAmountRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  itemAmountVal: {
+    color: PALETTE.navy,
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  moreDotsBtn: {
+    padding: 2,
+  },
+  itemPillsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  miniBadgePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 7,
+    paddingVertical: 3.5,
+    borderRadius: 99,
+  },
+  miniBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+
+  /* Modals */
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(23, 43, 85, 0.52)',
+    justifyContent: 'center',
+    padding: 18,
+  },
+  modalCard: {
+    padding: 18,
+    borderRadius: 22,
+    maxHeight: '90%',
+  },
+  modalHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  modalTitle: {
+    color: PALETTE.navy,
+    fontSize: 17,
+    fontWeight: '900',
+  },
+  modalSubText: {
+    color: PALETTE.muted,
+    fontSize: 11.5,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  modalRangeRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 12,
+  },
+  modalRangeBox: {
+    flex: 1,
+    padding: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+    backgroundColor: PALETTE.bg,
+  },
+  modalRangeBoxActive: {
+    borderColor: PALETTE.red,
+    backgroundColor: PALETTE.redSoft,
+  },
+  calNavRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 12,
+    marginBottom: 8,
+  },
+  calArrowBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: PALETTE.bg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  calMonthLabel: {
+    color: PALETTE.navy,
+    fontSize: 14.5,
+    fontWeight: '900',
+  },
+  calWeekRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 3,
+  },
+  calDayHead: {
+    flex: 1,
+    textAlign: 'center',
+    color: PALETTE.muted,
+    fontSize: 11,
+    fontWeight: '800',
+    paddingVertical: 4,
+  },
+  calCell: {
+    flex: 1,
+    aspectRatio: 1,
+    margin: 2,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  calCellInRange: {
+    backgroundColor: PALETTE.lightBlue,
+  },
+  calCellEdge: {
+    backgroundColor: PALETTE.red,
+  },
+  calCellNum: {
+    color: PALETTE.navy,
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  calDot: {
+    width: 4,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: PALETTE.cashText,
+    marginTop: 2,
+  },
+  modalActionsRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 14,
+  },
+  alreadyPaidNotice: {
+    marginTop: 14,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: PALETTE.cashBg,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  alreadyPaidText: {
+    color: PALETTE.cashText,
+    fontSize: 12.5,
+    fontWeight: '700',
+    flex: 1,
+  },
+  sheetPrompt: {
+    color: PALETTE.navy,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+
+  /* Details Screen */
   receiptCard: { alignItems: 'center', padding: 18 },
   receiptIcon: {
     width: 58,
     height: 58,
     borderRadius: 20,
-    backgroundColor: colors.lightRed,
+    backgroundColor: PALETTE.redSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  receiptAmount: { color: colors.navy, fontSize: 34, fontWeight: '900', marginTop: 10 },
-  receiptCustomer: { color: colors.navy, fontSize: 16, fontWeight: '800', marginTop: 2 },
-  receiptSub: { color: colors.muted, fontSize: 12, fontWeight: '600', marginTop: 2 },
+  receiptAmount: { color: PALETTE.navy, fontSize: 34, fontWeight: '900', marginTop: 10 },
+  receiptCustomer: { color: PALETTE.navy, fontSize: 16, fontWeight: '800', marginTop: 2 },
+  receiptSub: { color: PALETTE.muted, fontSize: 12, fontWeight: '600', marginTop: 2 },
 
   breakdown: { width: '100%', gap: 12 },
   breakdownRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  breakdownLabel: { color: colors.muted, fontSize: 13 },
-  breakdownValue: { color: colors.navy, fontSize: 13, fontWeight: '800' },
+  breakdownLabel: { color: PALETTE.muted, fontSize: 13 },
+  breakdownValue: { color: PALETTE.navy, fontSize: 13, fontWeight: '800' },
 
-  sectionHeading: { color: colors.navy, fontSize: 15, fontWeight: '800', marginTop: 20, marginBottom: 10 },
+  sectionHeading: { color: PALETTE.navy, fontSize: 15, fontWeight: '800', marginTop: 20, marginBottom: 10 },
   methodRow: { flexDirection: 'row', gap: 10 },
   methodChoice: {
     flex: 1,
     paddingVertical: 16,
     paddingHorizontal: 12,
     borderRadius: 16,
-    backgroundColor: colors.white,
+    backgroundColor: PALETTE.card,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: PALETTE.border,
     alignItems: 'center',
     gap: 5,
     ...shadow,
   },
-  methodChoiceActive: { backgroundColor: colors.red, borderColor: colors.red },
-  methodChoiceTitle: { color: colors.navy, fontSize: 14, fontWeight: '800', marginTop: 4 },
-  methodChoiceSub: { color: colors.muted, fontSize: 11, fontWeight: '600' },
+  methodChoiceActive: { backgroundColor: PALETTE.red, borderColor: PALETTE.red },
+  methodChoiceTitle: { color: PALETTE.navy, fontSize: 14, fontWeight: '800', marginTop: 4 },
+  methodChoiceSub: { color: PALETTE.muted, fontSize: 11, fontWeight: '600' },
 
   statusRow: { flexDirection: 'row', gap: 10 },
 
-  policyNote: {
-    marginTop: 16,
-    backgroundColor: colors.warningSoft,
-    borderColor: colors.warningBorder,
-  },
-  policyTitle: { color: colors.navy, fontSize: 12, fontWeight: '900' },
-  policyBody: { color: colors.muted, fontSize: 11, lineHeight: 17, marginTop: 4 },
-
   historyRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  historyTitle: { color: colors.navy, fontSize: 13, fontWeight: '700' },
-  historyTime: { color: colors.muted, fontSize: 11, marginTop: 2 },
-
-  tallyPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: colors.red,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 10,
-  },
-  tallyPillText: { color: colors.white, fontSize: 11, fontWeight: '800' },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(20, 33, 61, 0.56)',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  modalCard: { padding: 20, borderRadius: 22 },
-  tallyTitle: { color: colors.navy, fontSize: 18, fontWeight: '900', textAlign: 'center' },
-  tallySub: { color: colors.muted, fontSize: 12, textAlign: 'center', marginTop: 4 },
-  tallyTotalBanner: {
-    marginTop: 14,
-    paddingVertical: 14,
-    paddingHorizontal: 14,
-    borderRadius: 16,
-    backgroundColor: colors.navy,
-    alignItems: 'center',
-  },
-  tallyTotalLbl: {
-    color: '#CBD5E1',
-    fontSize: 10.5,
-    fontWeight: '800',
-    letterSpacing: 0.7,
-  },
-  tallyTotalVal: {
-    color: colors.white,
-    fontSize: 28,
-    fontWeight: '900',
-    marginTop: 3,
-  },
-  tallyTotalBreak: {
-    color: '#E2E8F0',
-    fontSize: 11,
-    fontWeight: '700',
-    marginTop: 3,
-  },
-  tallyGrid: { flexDirection: 'row', gap: 10, marginTop: 10 },
-  tallyBox: { flex: 1, padding: 12, borderRadius: 14, alignItems: 'center' },
-  tallyBoxLbl: { color: colors.muted, fontSize: 11, fontWeight: '700' },
-  tallyBoxVal: { fontSize: 20, fontWeight: '900', marginTop: 4 },
-  tallyPendingBox: {
-    marginTop: 12,
-    padding: 12,
-    borderRadius: 12,
-    backgroundColor: colors.warningSoft,
-    borderWidth: 1,
-    borderColor: colors.warningBorder,
-    gap: 4,
-  },
-  tallyPendingHead: { color: '#B45309', fontSize: 12, fontWeight: '900' },
-  tallyPendingItem: { color: colors.navy, fontSize: 11, fontWeight: '600' },
-  tallyActions: { flexDirection: 'row', gap: 10, marginTop: 8 },
-  qrHeaderBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: 11,
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.32)',
-  },
-  qrHeaderText: { color: colors.white, fontSize: 11.5, fontWeight: '800' },
-  upiIdLabel: {
-    color: colors.navy,
-    fontSize: 13,
-    fontWeight: '800',
-    marginTop: 10,
-  },
+  historyTitle: { color: PALETTE.navy, fontSize: 13, fontWeight: '700' },
+  historyTime: { color: PALETTE.muted, fontSize: 11, marginTop: 2 },
 });

@@ -1,26 +1,38 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   Modal,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   Share,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import {
+  ArrowLeft,
+  BarChart2,
+  CalendarCheck,
   CalendarDays,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Clock3,
   Copy,
+  Eye,
   LockKeyhole,
   MessageCircle,
   Plus,
   Share2,
   Unlock,
+  UserRound,
+  X,
 } from 'lucide-react-native';
 import {
   Badge,
@@ -37,8 +49,26 @@ import {
 import { useApp } from '../context/AppContext';
 import { formatDateDisplay, makeDateKey, normalizeDateKey, toDateKey } from '../utils/dates';
 import { openWhatsAppChat } from '../utils/whatsapp';
-import { formatHourRange, UPCOMING_BOOKING_DATES, WEEK_DAYS } from '../data/mockData';
-import { colors, radius, shadow } from '../theme';
+import { formatHourRange, UPCOMING_BOOKING_DATES } from '../data/mockData';
+import { colors, shadow } from '../theme';
+
+const SLOT_THEME = {
+  bg: '#F5F7FC',
+  card: '#FFFFFF',
+  red: '#E7192D',
+  redDark: '#C81123',
+  redSoft: '#FDE8EB',
+  navy: '#172B55',
+  muted: '#77839A',
+  lightBlue: '#EAF2FF',
+  availableBg: '#E5F8EC',
+  availableText: '#16A34A',
+  bookedBg: '#FDE8EB',
+  bookedText: '#E7192D',
+  blockedBg: '#FFF2D9',
+  blockedText: '#D97706',
+  border: '#E8ECF4',
+};
 
 const BLOCK_REASONS = [
   'Court Maintenance',
@@ -48,75 +78,120 @@ const BLOCK_REASONS = [
   'Coaching Batch',
 ];
 
+const MONTH_NAMES_FULL = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const DOW_UPPER = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+
+function parseDateKeyLocal(dateKey) {
+  const [y, m, d] = String(dateKey || '').split('-').map(Number);
+  if (!y || !m || !d) return new Date();
+  return new Date(y, m - 1, d);
+}
+
+function shiftDateKey(dateKey, deltaDays) {
+  const dt = parseDateKeyLocal(dateKey);
+  dt.setDate(dt.getDate() + deltaDays);
+  return toDateKey(0, dt);
+}
+
+function buildDayMeta(dateKey, todayKey, tomorrowKey) {
+  const dt = parseDateKeyLocal(dateKey);
+  const dow = DOW_UPPER[dt.getDay()];
+  const dayNum = dt.getDate();
+  const monthIdx = dt.getMonth();
+  const monthShort = MONTH_SHORT[monthIdx];
+  const monthFull = MONTH_NAMES_FULL[monthIdx];
+  const year = dt.getFullYear();
+  let label = `${dayNum} ${monthShort}`;
+  if (dateKey === todayKey) label = 'Today';
+  else if (dateKey === tomorrowKey) label = 'Tomorrow';
+  return {
+    key: dateKey,
+    dow,
+    dayNum,
+    monthShort,
+    monthFull,
+    year,
+    label,
+    fullDateTag: `${dayNum} ${monthShort} ${year}`,
+    longDayTitle: `${dayNum} ${monthFull}`,
+  };
+}
+
+function getWeekDaysForDate(anchorDateKey, todayKey, tomorrowKey) {
+  const dt = parseDateKeyLocal(anchorDateKey);
+  const dow = dt.getDay();
+  const diffToMonday = dow === 0 ? -6 : 1 - dow;
+  const monday = new Date(dt);
+  monday.setDate(dt.getDate() + diffToMonday);
+  return Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(monday);
+    d.setDate(monday.getDate() + i);
+    return buildDayMeta(toDateKey(0, d), todayKey, tomorrowKey);
+  });
+}
+
 export function SlotsScreen({ navigation, route }) {
-  const { courtSettings, getSlotsForDate, blockSlot, unblockSlot } = useApp();
-  const [selectedDateKey, setSelectedDateKey] = useState(
-    normalizeDateKey(route.params?.dateKey || toDateKey(0)),
+  const { width } = useWindowDimensions();
+  const isSmallPhone = width < 365;
+  const hPad = isSmallPhone ? 12 : 16;
+
+  const {
+    courtSettings,
+    syncing,
+    syncWithBackend,
+    getSlotsForDate,
+    blockSlot,
+    unblockSlot,
+  } = useApp();
+
+  useFocusEffect(
+    useCallback(() => {
+      syncWithBackend({ silent: true });
+    }, [syncWithBackend]),
   );
-  const [viewMode, setViewMode] = useState('Daily');
+
+  const todayKey = toDateKey(0);
+  const tomorrowKey = toDateKey(1);
+
+  const [selectedDateKey, setSelectedDateKey] = useState(
+    normalizeDateKey(route.params?.dateKey || todayKey),
+  );
+  const [viewMode, setViewMode] = useState('Daily'); // 'Daily' | 'Weekly' | 'Calendar'
+  const [collapsedSections, setCollapsedSections] = useState({});
   const [activeSlot, setActiveSlot] = useState(null);
   const [blockReason, setBlockReason] = useState('Court Maintenance');
   const [feedback, setFeedback] = useState('');
   const [shareOpen, setShareOpen] = useState(false);
 
-  const selectedDayIndex = WEEK_DAYS.findIndex((d) => d.key === selectedDateKey);
-  const dayInfo =
-    selectedDayIndex >= 0
-      ? WEEK_DAYS[selectedDayIndex]
-      : {
-          key: selectedDateKey,
-          label: formatDateDisplay(selectedDateKey),
-          dateTag: formatDateDisplay(selectedDateKey),
-          year: selectedDateKey.slice(0, 4),
-        };
+  // Calendar view state (initialized to selectedDateKey's month)
+  const [calMonth, setCalMonth] = useState(() => {
+    const dt = parseDateKeyLocal(selectedDateKey);
+    return { year: dt.getFullYear(), month: dt.getMonth() };
+  });
+
+  const dayMeta = useMemo(
+    () => buildDayMeta(selectedDateKey, todayKey, tomorrowKey),
+    [selectedDateKey, todayKey, tomorrowKey],
+  );
+
+  // Horizontal date strip anchored around selected date (keeps selected date + surrounding days)
+  const dateStripItems = useMemo(() => {
+    const startDate = shiftDateKey(selectedDateKey, -2);
+    return Array.from({ length: 10 }, (_, idx) =>
+      buildDayMeta(shiftDateKey(startDate, idx), todayKey, tomorrowKey),
+    );
+  }, [selectedDateKey, todayKey, tomorrowKey]);
+
+  const weeklyDays = useMemo(
+    () => getWeekDaysForDate(selectedDateKey, todayKey, tomorrowKey),
+    [selectedDateKey, todayKey, tomorrowKey],
+  );
+
   const slots = getSlotsForDate(selectedDateKey);
-
-  const openSlotsMessage = useMemo(() => {
-    const open = slots.filter((s) => s.status === 'Available');
-    if (open.length === 0) {
-      return `${courtSettings.courtName}\nDate: ${dayInfo.label} (${dayInfo.dateTag})\n\nAll 1-hour slots are currently booked or blocked.`;
-    }
-    const morning = open.filter((s) => s.period === 'Morning').map((s) => s.time);
-    const afternoon = open.filter((s) => s.period === 'Afternoon').map((s) => s.time);
-    const evening = open.filter((s) => s.period === 'Evening').map((s) => s.time);
-
-    const lines = [
-      `🏸 *${courtSettings.courtName}*`,
-      `📅 *Open Slots — ${dayInfo.label} (${dayInfo.dateTag})*`,
-      `💰 ₹${courtSettings.pricePerHour} / ${courtSettings.slotDuration} · 1 Court`,
-      '',
-    ];
-    if (morning.length) lines.push(`☀️ *Morning:*\n${morning.join('  |  ')}`);
-    if (afternoon.length) lines.push(`🌤️ *Afternoon:*\n${afternoon.join('  |  ')}`);
-    if (evening.length) lines.push(`🌙 *Evening & Night:*\n${evening.join('  |  ')}`);
-    lines.push('', 'Reply with your preferred time slot to confirm your booking!');
-    return lines.join('\n');
-  }, [slots, courtSettings, dayInfo]);
-
-  const handleNativeShare = async () => {
-    try {
-      await Share.share({ message: openSlotsMessage });
-      setShareOpen(false);
-    } catch {
-      setFeedback('Could not open share sheet. Use Copy Message instead.');
-    }
-  };
-
-  const handleCopySlots = async () => {
-    try {
-      if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(openSlotsMessage);
-        setShareOpen(false);
-        setFeedback(`Copied ${stats.available} open slots for ${dayInfo.label} to clipboard!`);
-        return;
-      }
-      await Share.share({ message: openSlotsMessage });
-      setShareOpen(false);
-    } catch {
-      setShareOpen(false);
-      setFeedback('Select and copy the message text manually.');
-    }
-  };
 
   const stats = useMemo(() => {
     const available = slots.filter((s) => s.status === 'Available').length;
@@ -127,291 +202,712 @@ export function SlotsScreen({ navigation, route }) {
 
   const sections = useMemo(
     () => [
-      { title: 'Morning · 5:00 AM – 12:00 PM', items: slots.filter((s) => s.period === 'Morning') },
-      { title: 'Afternoon · 12:00 PM – 5:00 PM', items: slots.filter((s) => s.period === 'Afternoon') },
-      { title: 'Evening & Night · 5:00 PM – 11:00 PM', items: slots.filter((s) => s.period === 'Evening') },
+      { key: 'Morning', title: 'Morning • 5:00 AM – 12:00 PM', items: slots.filter((s) => s.period === 'Morning') },
+      { key: 'Afternoon', title: 'Afternoon • 12:00 PM – 5:00 PM', items: slots.filter((s) => s.period === 'Afternoon') },
+      { key: 'Evening', title: 'Evening • 5:00 PM – 11:00 PM', items: slots.filter((s) => s.period === 'Evening') },
     ],
     [slots],
   );
 
+  const openSlotsMessage = useMemo(() => {
+    const open = slots.filter((s) => s.status === 'Available');
+    if (open.length === 0) {
+      return `Available Slots – ${dayMeta.longDayTitle}\n${courtSettings.courtName} (Court 1)\n\nAll slots are currently booked or blocked.`;
+    }
+    const headerLines = [
+      `Available Slots – ${dayMeta.longDayTitle}`,
+      `${courtSettings.courtName} • ₹${courtSettings.pricePerHour}/${courtSettings.slotDuration}`,
+      '',
+    ];
+    const slotLines = open.map((s) => s.time);
+    return [...headerLines, ...slotLines, '', 'Book your preferred slot now!'].join('\n');
+  }, [slots, courtSettings, dayMeta]);
+
+  const handleNativeShare = async () => {
+    try {
+      await Share.share({ message: openSlotsMessage });
+      setShareOpen(false);
+    } catch {
+      setFeedback('Could not open share sheet. Use Copy Text instead.');
+    }
+  };
+
+  const handleCopySlots = async () => {
+    try {
+      if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(openSlotsMessage);
+        setShareOpen(false);
+        setFeedback(`Copied ${stats.available} open slots for ${dayMeta.longDayTitle} to clipboard.`);
+        return;
+      }
+      await Share.share({ message: openSlotsMessage });
+      setShareOpen(false);
+    } catch {
+      setShareOpen(false);
+      setFeedback('Select and copy the message manually.');
+    }
+  };
+
   const stepDay = (delta) => {
-    const nextIdx = Math.max(0, Math.min(WEEK_DAYS.length - 1, selectedDayIndex + delta));
-    setSelectedDateKey(WEEK_DAYS[nextIdx].key);
+    const next = shiftDateKey(selectedDateKey, delta);
+    setSelectedDateKey(next);
+    const dt = parseDateKeyLocal(next);
+    setCalMonth({ year: dt.getFullYear(), month: dt.getMonth() });
+  };
+
+  const toggleSectionCollapse = (key) => {
+    setCollapsedSections((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
   const handleSlotTap = (slot) => {
-    if (slot.status === 'Booked' && slot.booking) {
-      navigation.navigate('BookingDetails', { id: slot.booking.id });
-      return;
-    }
     setBlockReason(slot.blockReason || 'Court Maintenance');
     setActiveSlot(slot);
   };
 
-  return (
-    <Screen
-      topColor={colors.red}
-      header={
-        <RedHeader
-          title="Slot Management"
-          subtitle={`1 Court · ${courtSettings.openingTime} – ${courtSettings.closingTime} · ₹${courtSettings.pricePerHour}/hr`}
-          action={
-            <Button
-              title="Block"
-              icon={LockKeyhole}
-              small
-              variant="darkRed"
-              onPress={() => navigation.navigate('BlockSlot', { dateKey: selectedDateKey })}
-              style={styles.headerBtn}
-            />
-          }
-        />
-      }
-    >
-      <ToastBanner message={feedback} onDismiss={() => setFeedback('')} />
+  const handleRefresh = async () => {
+    await syncWithBackend({ silent: false });
+  };
 
-      {/* View Mode Switch + Calendar Shortcut */}
-      <View style={styles.topControls}>
-        <View style={styles.segmentWrap}>
-          {['Daily', 'Weekly'].map((mode) => (
-            <Pressable
-              key={mode}
-              onPress={() => setViewMode(mode)}
-              style={[styles.segmentBtn, viewMode === mode && styles.segmentActive]}
-            >
-              <Text style={[styles.segmentText, viewMode === mode && styles.segmentTextActive]}>
-                {mode} View
-              </Text>
-            </Pressable>
-          ))}
-        </View>
+  // Calendar grid generation for embedded Calendar View
+  const calendarGrid = useMemo(() => {
+    const { year, month } = calMonth;
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const firstDowMon = (new Date(year, month, 1).getDay() + 6) % 7;
+    const totalCells = Math.ceil((firstDowMon + daysInMonth) / 7) * 7;
+    const rows = [];
+    for (let r = 0; r < totalCells / 7; r += 1) {
+      const cols = [];
+      for (let c = 0; c < 7; c += 1) {
+        const dayNum = r * 7 + c - firstDowMon + 1;
+        if (dayNum < 1 || dayNum > daysInMonth) {
+          cols.push(null);
+        } else {
+          const key = makeDateKey(year, month, dayNum);
+          cols.push({ dayNum, key });
+        }
+      }
+      rows.push(cols);
+    }
+    return {
+      title: `${MONTH_NAMES_FULL[month]} ${year}`,
+      rows,
+    };
+  }, [calMonth]);
+
+  const shiftCalMonth = (delta) => {
+    setCalMonth((prev) => {
+      const dt = new Date(prev.year, prev.month + delta, 1);
+      return { year: dt.getFullYear(), month: dt.getMonth() };
+    });
+  };
+
+  const courtCount = Number(courtSettings.courtCount || 1);
+
+  return (
+    <SafeAreaView style={styles.slotsSafe} edges={['top']}>
+      {/* Red Header */}
+      <View style={[styles.slotsRedHeader, { paddingHorizontal: hPad }]}>
         <Pressable
-          onPress={() => navigation.navigate('Calendar')}
-          style={styles.calendarPill}
+          onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate('Home'))}
+          style={({ pressed }) => [styles.headerBackBtn, pressed && { opacity: 0.78 }]}
+          accessibilityLabel="Go back"
         >
-          <CalendarDays size={16} color={colors.red} />
-          <Text style={styles.calendarPillText}>Calendar</Text>
+          <ArrowLeft size={20} color="#FFFFFF" strokeWidth={2.5} />
+        </Pressable>
+
+        <View style={{ flex: 1 }}>
+          <Text style={styles.headerTitle} numberOfLines={1} maxFontSizeMultiplier={1.15}>
+            Slot Management
+          </Text>
+          <Text
+            style={styles.headerSubtitle}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.78}
+            maxFontSizeMultiplier={1.12}
+          >
+            {courtCount} Court{courtCount > 1 ? 's' : ''} • {courtSettings.openingTime} –{' '}
+            {courtSettings.closingTime} • ₹{courtSettings.pricePerHour}/hr
+          </Text>
+        </View>
+
+        <Pressable
+          onPress={() => navigation.navigate('BlockSlot', { dateKey: selectedDateKey })}
+          style={({ pressed }) => [styles.headerBlockPill, pressed && { opacity: 0.85 }]}
+          accessibilityLabel="Block slots"
+        >
+          <LockKeyhole size={14} color="#FFFFFF" strokeWidth={2.4} />
+          <Text style={styles.headerBlockText} maxFontSizeMultiplier={1.12}>
+            Block
+          </Text>
         </Pressable>
       </View>
 
-      {viewMode === 'Daily' ? (
-        <>
-          {/* Day Stepper & 7-Day Horizontal Strip */}
-          <View style={styles.dayStepper}>
-            <Pressable
-              onPress={() => stepDay(-1)}
-              disabled={selectedDayIndex <= 0}
-              style={[styles.stepArrow, selectedDayIndex <= 0 && { opacity: 0.35 }]}
-            >
-              <ChevronLeft size={19} color={colors.navy} />
-            </Pressable>
-            <Text style={styles.dayTitle}>
-              {dayInfo.label} · {dayInfo.dateTag} {dayInfo.year}
-            </Text>
-            <Pressable
-              onPress={() => stepDay(1)}
-              disabled={selectedDayIndex >= WEEK_DAYS.length - 1}
-              style={[styles.stepArrow, selectedDayIndex >= WEEK_DAYS.length - 1 && { opacity: 0.35 }]}
-            >
-              <ChevronRight size={19} color={colors.navy} />
-            </Pressable>
-          </View>
+      {/* Light Body */}
+      <ScrollView
+        style={styles.slotsBody}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={syncing}
+            onRefresh={handleRefresh}
+            colors={[SLOT_THEME.red]}
+            tintColor={SLOT_THEME.red}
+          />
+        }
+        contentContainerStyle={[
+          styles.scrollPad,
+          {
+            paddingHorizontal: hPad,
+            maxWidth: width >= 640 ? 680 : undefined,
+            width: '100%',
+            alignSelf: 'center',
+          },
+        ]}
+      >
+        <ToastBanner message={feedback} onDismiss={() => setFeedback('')} />
 
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.dateStrip}
-          >
-            {WEEK_DAYS.map((d) => {
-              const active = d.key === selectedDateKey;
-              return (
-                <Pressable
-                  key={d.key}
-                  onPress={() => setSelectedDateKey(d.key)}
-                  style={[styles.dateChip, active && styles.dateChipActive]}
-                >
-                  <Text style={[styles.dateDow, active && { color: '#FFE0E2' }]}>{d.dow}</Text>
-                  <Text style={[styles.dateNum, active && { color: colors.white }]}>{d.dayNum}</Text>
-                  <Text style={[styles.dateTag, active && { color: '#FFE0E2' }]}>
-                    {d.label === 'Today' ? 'Today' : d.label === 'Tomorrow' ? 'Tmrw' : d.monthShort}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-
-          {/* Daily Summary Card */}
-          <Card style={styles.summaryCard}>
-            <View style={styles.summaryTop}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.summaryTitle}>Court 1 Availability</Text>
-                <Text style={styles.summaryCount}>
-                  {stats.available} of {stats.total} hrs open
-                </Text>
-              </View>
-              <MiniCourtGraphic
-                width={76}
-                height={40}
-                strokeColor="rgba(20, 33, 61, 0.25)"
-                accentColor={colors.red}
-              />
-            </View>
-            <ProgressBar
-              percent={Math.round((stats.booked / Math.max(stats.total, 1)) * 100)}
-              color={colors.red}
-              height={8}
-            />
-            <View style={styles.legendRow}>
-              <View style={styles.legendItem}>
-                <View style={[styles.legendDot, { backgroundColor: colors.success }]} />
-                <Text style={styles.legendText}>Available ({stats.available})</Text>
-              </View>
-              <View style={styles.legendItem}>
-                <View style={[styles.legendDot, { backgroundColor: colors.red }]} />
-                <Text style={styles.legendText}>Booked ({stats.booked})</Text>
-              </View>
-              <View style={styles.legendItem}>
-                <View style={[styles.legendDot, { backgroundColor: colors.warning }]} />
-                <Text style={styles.legendText}>Blocked ({stats.blocked})</Text>
-              </View>
-            </View>
-            <Button
-              title={`Share Open Slots (${stats.available} free)`}
-              icon={Share2}
-              variant="ghost"
-              small
-              onPress={() => setShareOpen(true)}
-              style={{ marginTop: 4 }}
-            />
-          </Card>
-
-          {/* Grouped Time Slots */}
-          {sections.map((section) => (
-            <View key={section.title} style={{ marginTop: 18 }}>
-              <Text style={styles.periodHeading}>{section.title}</Text>
-              <View style={styles.slotGrid}>
-                {section.items.map((slot) => {
-                  const isBooked = slot.status === 'Booked';
-                  const isBlocked = slot.status === 'Blocked';
-                  return (
-                    <Pressable
-                      key={slot.id}
-                      onPress={() => handleSlotTap(slot)}
-                      style={({ pressed }) => [
-                        styles.slotBox,
-                        isBooked
-                          ? styles.slotBooked
-                          : isBlocked
-                            ? styles.slotBlocked
-                            : styles.slotAvailable,
-                        pressed && { opacity: 0.84 },
-                      ]}
-                    >
-                      <View style={styles.slotTop}>
-                        <Text
-                          numberOfLines={1}
-                          adjustsFontSizeToFit
-                          minimumFontScale={0.74}
-                          maxFontSizeMultiplier={1.15}
-                          style={[
-                            styles.slotTime,
-                            {
-                              color: isBooked
-                                ? colors.red
-                                : isBlocked
-                                  ? '#B45309'
-                                  : colors.success,
-                              flexShrink: 1,
-                            },
-                          ]}
-                        >
-                          {slot.time}
-                        </Text>
-                        {isBlocked ? (
-                          <LockKeyhole size={13} color="#B45309" />
-                        ) : isBooked ? (
-                          <Clock3 size={13} color={colors.red} />
-                        ) : (
-                          <CheckCircle2 size={13} color={colors.success} />
-                        )}
-                      </View>
-                      <Text style={styles.slotSub} numberOfLines={1}>
-                        {isBooked
-                          ? `${slot.booking?.customer} · ${slot.booking?.payment}`
-                          : isBlocked
-                            ? slot.blockReason || 'Blocked'
-                            : `Open · ₹${courtSettings.pricePerHour}`}
-                      </Text>
-                      <View style={styles.slotFooter}>
-                        <Badge value={slot.status} />
-                      </View>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
-          ))}
-        </>
-      ) : (
-        /* Weekly View */
-        <View style={{ marginTop: 14, gap: 10 }}>
-          {WEEK_DAYS.map((d) => {
-            const daySlots = getSlotsForDate(d.key);
-            const open = daySlots.filter((s) => s.status === 'Available').length;
-            const booked = daySlots.filter((s) => s.status === 'Booked').length;
-            const blocked = daySlots.filter((s) => s.status === 'Blocked').length;
-            const pct = Math.round((booked / Math.max(daySlots.length, 1)) * 100);
+        {/* View Options Tabs: Daily View | Weekly View | Calendar */}
+        <View style={styles.viewTabsRow}>
+          {[
+            { key: 'Daily', label: 'Daily View', icon: CalendarCheck },
+            { key: 'Weekly', label: 'Weekly View', icon: BarChart2 },
+            { key: 'Calendar', label: 'Calendar', icon: CalendarDays },
+          ].map(({ key, label, icon: Icon }) => {
+            const active = viewMode === key;
             return (
-              <Card
-                key={d.key}
-                onPress={() => {
-                  setSelectedDateKey(d.key);
-                  setViewMode('Daily');
-                }}
-                style={styles.weekCard}
+              <Pressable
+                key={key}
+                onPress={() => setViewMode(key)}
+                style={({ pressed }) => [
+                  styles.viewTabPill,
+                  active ? styles.viewTabActive : styles.viewTabIdle,
+                  pressed && { opacity: 0.85 },
+                ]}
               >
-                <View style={styles.weekCardHead}>
-                  <View style={styles.weekDayPill}>
-                    <Text style={styles.weekDow}>{d.dow}</Text>
-                    <Text style={styles.weekNum}>{d.dayNum}</Text>
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.weekDayTitle}>
-                      {d.label} · {d.dateTag}
-                    </Text>
-                    <Text style={styles.weekMeta}>
-                      {open} open · {booked} booked · {blocked} blocked
-                    </Text>
-                  </View>
-                  <Text style={styles.weekPct}>{pct}%</Text>
-                </View>
-                <ProgressBar percent={pct} color={colors.red} height={6} />
-              </Card>
+                <Icon
+                  size={isSmallPhone ? 13 : 14}
+                  color={active ? '#FFFFFF' : SLOT_THEME.navy}
+                  strokeWidth={2.3}
+                />
+                <Text
+                  style={[
+                    styles.viewTabText,
+                    active && styles.viewTabTextActive,
+                    isSmallPhone && { fontSize: 11 },
+                  ]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                  maxFontSizeMultiplier={1.12}
+                >
+                  {label}
+                </Text>
+              </Pressable>
             );
           })}
         </View>
-      )}
 
-      {/* Slot Action Modal */}
+        {viewMode === 'Daily' ? (
+          <>
+            {/* Date Stepper Bar */}
+            <View style={styles.dateStepperRow}>
+              <Pressable
+                onPress={() => stepDay(-1)}
+                style={({ pressed }) => [styles.stepperCircleBtn, pressed && { opacity: 0.8 }]}
+                accessibilityLabel="Previous date"
+              >
+                <ChevronLeft size={18} color={SLOT_THEME.navy} strokeWidth={2.4} />
+              </Pressable>
+
+              <Pressable
+                onPress={() => setViewMode('Calendar')}
+                style={styles.stepperCenterLabel}
+              >
+                <CalendarDays size={16} color={SLOT_THEME.navy} strokeWidth={2.2} />
+                <Text
+                  style={styles.stepperDateText}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.85}
+                  maxFontSizeMultiplier={1.15}
+                >
+                  {dayMeta.label === 'Today' || dayMeta.label === 'Tomorrow'
+                    ? `${dayMeta.label} • ${dayMeta.fullDateTag}`
+                    : `${dayMeta.dow} • ${dayMeta.fullDateTag}`}
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => stepDay(1)}
+                style={({ pressed }) => [styles.stepperCircleBtn, pressed && { opacity: 0.8 }]}
+                accessibilityLabel="Next date"
+              >
+                <ChevronRight size={18} color={SLOT_THEME.navy} strokeWidth={2.4} />
+              </Pressable>
+            </View>
+
+            {/* Horizontal Date Selector Strip */}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.dateStripScroll}
+            >
+              {dateStripItems.map((d) => {
+                const active = d.key === selectedDateKey;
+                const isToday = d.key === todayKey;
+                const isTmrw = d.key === tomorrowKey;
+                return (
+                  <Pressable
+                    key={d.key}
+                    onPress={() => setSelectedDateKey(d.key)}
+                    style={({ pressed }) => [
+                      styles.dateCardPill,
+                      active ? styles.dateCardPillActive : styles.dateCardPillIdle,
+                      pressed && { opacity: 0.88 },
+                    ]}
+                  >
+                    <Text
+                      style={[styles.datePillDow, active && { color: 'rgba(255,255,255,0.9)' }]}
+                      maxFontSizeMultiplier={1.1}
+                    >
+                      {d.dow}
+                    </Text>
+                    <Text
+                      style={[styles.datePillNum, active && { color: '#FFFFFF' }]}
+                      maxFontSizeMultiplier={1.15}
+                    >
+                      {d.dayNum}
+                    </Text>
+                    <Text
+                      style={[styles.datePillMonth, active && { color: 'rgba(255,255,255,0.92)' }]}
+                      maxFontSizeMultiplier={1.08}
+                    >
+                      {d.monthShort}
+                    </Text>
+                    {isToday || isTmrw ? (
+                      <Text
+                        style={[
+                          styles.datePillSubTag,
+                          active && { color: '#FFFFFF' },
+                        ]}
+                        maxFontSizeMultiplier={1.05}
+                      >
+                        {isToday ? '(Today)' : '(Tmrw)'}
+                      </Text>
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
+            {/* Court Availability Summary Card */}
+            <View style={styles.availabilityCard}>
+              <View style={styles.availTopRow}>
+                <View style={styles.availCourtBadge}>
+                  <MiniCourtGraphic
+                    width={28}
+                    height={18}
+                    strokeColor="#2563EB"
+                    accentColor={SLOT_THEME.red}
+                  />
+                </View>
+
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.availTitle} numberOfLines={1} maxFontSizeMultiplier={1.15}>
+                    Court 1 Availability
+                  </Text>
+                  <Text style={styles.availCountLine} maxFontSizeMultiplier={1.15}>
+                    <Text
+                      style={{
+                        color: stats.available > 0 ? SLOT_THEME.availableText : SLOT_THEME.red,
+                        fontWeight: '900',
+                      }}
+                    >
+                      {stats.available} of {stats.total}
+                    </Text>{' '}
+                    <Text style={{ color: SLOT_THEME.navy, fontWeight: '800' }}>hrs open</Text>
+                  </Text>
+                </View>
+
+                <View style={styles.availCourtDiagram}>
+                  <MiniCourtGraphic
+                    width={76}
+                    height={40}
+                    strokeColor="#4F79C6"
+                    accentColor={SLOT_THEME.red}
+                  />
+                </View>
+              </View>
+
+              <View style={styles.availLegendRow}>
+                <View style={styles.legendItem}>
+                  <View style={[styles.legendDot, { backgroundColor: SLOT_THEME.availableText }]} />
+                  <Text style={styles.legendText} maxFontSizeMultiplier={1.12}>
+                    Available ({stats.available})
+                  </Text>
+                </View>
+                <View style={styles.legendItem}>
+                  <View style={[styles.legendDot, { backgroundColor: SLOT_THEME.red }]} />
+                  <Text style={styles.legendText} maxFontSizeMultiplier={1.12}>
+                    Booked ({stats.booked})
+                  </Text>
+                </View>
+                <View style={styles.legendItem}>
+                  <View style={[styles.legendDot, { backgroundColor: SLOT_THEME.blockedText }]} />
+                  <Text style={styles.legendText} maxFontSizeMultiplier={1.12}>
+                    Blocked ({stats.blocked})
+                  </Text>
+                </View>
+              </View>
+
+              <Pressable
+                onPress={() => setShareOpen(true)}
+                style={({ pressed }) => [styles.shareOpenSlotsBtn, pressed && { opacity: 0.88 }]}
+              >
+                <Share2 size={15} color={SLOT_THEME.red} strokeWidth={2.4} />
+                <Text style={styles.shareOpenSlotsText} maxFontSizeMultiplier={1.12}>
+                  Share Open Slots ({stats.available} free)
+                </Text>
+              </Pressable>
+            </View>
+
+            {/* Morning / Afternoon / Evening Collapsible Slot Grids */}
+            {sections.map((section) => {
+              const isCollapsed = Boolean(collapsedSections[section.key]);
+              return (
+                <View key={section.key} style={styles.periodSection}>
+                  <Pressable
+                    onPress={() => toggleSectionCollapse(section.key)}
+                    style={styles.periodHeaderRow}
+                  >
+                    <View style={styles.periodTitleLeft}>
+                      <View style={styles.periodRedBar} />
+                      <Text
+                        style={styles.periodHeadingText}
+                        numberOfLines={1}
+                        maxFontSizeMultiplier={1.15}
+                      >
+                        {section.title}
+                      </Text>
+                    </View>
+                    <View style={styles.periodCollapseCircle}>
+                      {isCollapsed ? (
+                        <ChevronDown size={15} color={SLOT_THEME.navy} strokeWidth={2.5} />
+                      ) : (
+                        <ChevronUp size={15} color={SLOT_THEME.navy} strokeWidth={2.5} />
+                      )}
+                    </View>
+                  </Pressable>
+
+                  {!isCollapsed ? (
+                    <View style={styles.slotGrid}>
+                      {section.items.map((slot) => {
+                        const isBooked = slot.status === 'Booked';
+                        const isBlocked = slot.status === 'Blocked';
+                        const pillBg = isBooked
+                          ? SLOT_THEME.bookedBg
+                          : isBlocked
+                            ? SLOT_THEME.blockedBg
+                            : SLOT_THEME.availableBg;
+                        const pillColor = isBooked
+                          ? SLOT_THEME.bookedText
+                          : isBlocked
+                            ? SLOT_THEME.blockedText
+                            : SLOT_THEME.availableText;
+                        const StatusIcon = isBlocked
+                          ? LockKeyhole
+                          : isBooked
+                            ? Clock3
+                            : CheckCircle2;
+
+                        return (
+                          <Pressable
+                            key={slot.id}
+                            onPress={() => handleSlotTap(slot)}
+                            style={({ pressed }) => [
+                              styles.slotCard,
+                              isBooked && styles.slotCardBookedBorder,
+                              isBlocked && styles.slotCardBlockedBorder,
+                              pressed && { opacity: 0.88 },
+                            ]}
+                          >
+                            <View style={styles.slotCardTop}>
+                              <Text
+                                numberOfLines={1}
+                                adjustsFontSizeToFit
+                                minimumFontScale={0.76}
+                                maxFontSizeMultiplier={1.12}
+                                style={styles.slotCardTime}
+                              >
+                                {slot.time}
+                              </Text>
+                              <View style={styles.slotChevronCircle}>
+                                <ChevronRight size={13} color={SLOT_THEME.navy} strokeWidth={2.4} />
+                              </View>
+                            </View>
+
+                            <View style={styles.slotCardBottom}>
+                              <Text
+                                numberOfLines={1}
+                                style={styles.slotSubLabel}
+                                maxFontSizeMultiplier={1.1}
+                              >
+                                {isBooked
+                                  ? slot.booking?.customer || 'Booked'
+                                  : isBlocked
+                                    ? slot.blockReason || 'Blocked'
+                                    : `Open • ₹${courtSettings.pricePerHour}`}
+                              </Text>
+
+                              <View style={[styles.slotStatusBadge, { backgroundColor: pillBg }]}>
+                                <StatusIcon size={11} color={pillColor} strokeWidth={2.6} />
+                                <Text
+                                  style={[styles.slotStatusText, { color: pillColor }]}
+                                  numberOfLines={1}
+                                  maxFontSizeMultiplier={1.08}
+                                >
+                                  {slot.status}
+                                </Text>
+                              </View>
+                            </View>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  ) : null}
+                </View>
+              );
+            })}
+          </>
+        ) : viewMode === 'Weekly' ? (
+          /* Weekly View */
+          <View style={{ gap: 10 }}>
+            <View style={styles.dateStepperRow}>
+              <Pressable
+                onPress={() => stepDay(-7)}
+                style={styles.stepperCircleBtn}
+                accessibilityLabel="Previous week"
+              >
+                <ChevronLeft size={18} color={SLOT_THEME.navy} strokeWidth={2.4} />
+              </Pressable>
+              <View style={styles.stepperCenterLabel}>
+                <BarChart2 size={16} color={SLOT_THEME.red} strokeWidth={2.2} />
+                <Text style={styles.stepperDateText}>
+                  {weeklyDays[0]?.fullDateTag} – {weeklyDays[6]?.fullDateTag}
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => stepDay(7)}
+                style={styles.stepperCircleBtn}
+                accessibilityLabel="Next week"
+              >
+                <ChevronRight size={18} color={SLOT_THEME.navy} strokeWidth={2.4} />
+              </Pressable>
+            </View>
+
+            {weeklyDays.map((d) => {
+              const daySlots = getSlotsForDate(d.key);
+              const open = daySlots.filter((s) => s.status === 'Available').length;
+              const booked = daySlots.filter((s) => s.status === 'Booked').length;
+              const blocked = daySlots.filter((s) => s.status === 'Blocked').length;
+              const pct = Math.round((booked / Math.max(daySlots.length, 1)) * 100);
+              const isSelected = d.key === selectedDateKey;
+
+              return (
+                <Pressable
+                  key={d.key}
+                  onPress={() => {
+                    setSelectedDateKey(d.key);
+                    setViewMode('Daily');
+                  }}
+                  style={({ pressed }) => [
+                    styles.weekRowCard,
+                    isSelected && { borderColor: SLOT_THEME.red },
+                    pressed && { opacity: 0.9 },
+                  ]}
+                >
+                  <View style={styles.weekRowHead}>
+                    <View style={[styles.weekDateBadge, isSelected && { backgroundColor: SLOT_THEME.red }]}>
+                      <Text style={[styles.weekDowText, isSelected && { color: '#FFE0E2' }]}>{d.dow}</Text>
+                      <Text style={[styles.weekNumText, isSelected && { color: '#FFFFFF' }]}>{d.dayNum}</Text>
+                    </View>
+
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.weekTitleText}>
+                        {d.label} • {d.monthShort} {d.year}
+                      </Text>
+                      <View style={styles.weekCountsRow}>
+                        <Text style={[styles.weekCountChip, { color: SLOT_THEME.availableText }]}>
+                          ● {open} Open
+                        </Text>
+                        <Text style={[styles.weekCountChip, { color: SLOT_THEME.red }]}>
+                          ● {booked} Booked
+                        </Text>
+                        <Text style={[styles.weekCountChip, { color: SLOT_THEME.blockedText }]}>
+                          ● {blocked} Blocked
+                        </Text>
+                      </View>
+                    </View>
+
+                    <Text style={styles.weekUtilPct}>{pct}%</Text>
+                  </View>
+                  <ProgressBar percent={pct} color={SLOT_THEME.red} height={6} />
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : (
+          /* Embedded Calendar View */
+          <View>
+            <View style={styles.dateStepperRow}>
+              <Pressable onPress={() => shiftCalMonth(-1)} style={styles.stepperCircleBtn}>
+                <ChevronLeft size={18} color={SLOT_THEME.navy} strokeWidth={2.4} />
+              </Pressable>
+              <View style={styles.stepperCenterLabel}>
+                <CalendarDays size={16} color={SLOT_THEME.red} strokeWidth={2.2} />
+                <Text style={styles.stepperDateText}>{calendarGrid.title}</Text>
+              </View>
+              <Pressable onPress={() => shiftCalMonth(1)} style={styles.stepperCircleBtn}>
+                <ChevronRight size={18} color={SLOT_THEME.navy} strokeWidth={2.4} />
+              </Pressable>
+            </View>
+
+            <View style={styles.calBoxCard}>
+              <View style={styles.weekHeader}>
+                {['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'].map((lbl) => (
+                  <Text key={lbl} style={styles.weekHeaderText}>
+                    {lbl}
+                  </Text>
+                ))}
+              </View>
+
+              {calendarGrid.rows.map((weekRow, rIdx) => (
+                <View key={`row-${rIdx}`} style={styles.calendarWeekRow}>
+                  {weekRow.map((cell, cIdx) => {
+                    if (!cell) return <View key={`empty-${rIdx}-${cIdx}`} style={styles.calDayCell} />;
+                    const active = cell.key === selectedDateKey;
+                    const cSlots = getSlotsForDate(cell.key);
+                    const cBooked = cSlots.filter((s) => s.status === 'Booked').length;
+                    const cBlocked = cSlots.filter((s) => s.status === 'Blocked').length;
+                    const cOpen = cSlots.filter((s) => s.status === 'Available').length;
+                    const isFull = cOpen === 0 && cBooked > 0;
+                    const dotColor = isFull
+                      ? SLOT_THEME.red
+                      : cBlocked > 0
+                        ? SLOT_THEME.blockedText
+                        : cBooked > 0
+                          ? SLOT_THEME.red
+                          : SLOT_THEME.availableText;
+
+                    return (
+                      <Pressable
+                        key={cell.key}
+                        onPress={() => setSelectedDateKey(cell.key)}
+                        style={[
+                          styles.calDayCell,
+                          active && styles.calDayActive,
+                          !active && isFull && styles.calDayFullSoft,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.calDayNum,
+                            active && { color: '#FFFFFF' },
+                          ]}
+                        >
+                          {cell.dayNum}
+                        </Text>
+                        <View
+                          style={[
+                            styles.calDot,
+                            { backgroundColor: active ? '#FFFFFF' : dotColor },
+                          ]}
+                        />
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ))}
+            </View>
+
+            <View style={styles.calLegend}>
+              <View style={styles.legendItem}>
+                <View style={[styles.legendDot, { backgroundColor: SLOT_THEME.availableText }]} />
+                <Text style={styles.legendText}>Available Slots</Text>
+              </View>
+              <View style={styles.legendItem}>
+                <View style={[styles.legendDot, { backgroundColor: SLOT_THEME.red }]} />
+                <Text style={styles.legendText}>Booked / Full</Text>
+              </View>
+              <View style={styles.legendItem}>
+                <View style={[styles.legendDot, { backgroundColor: SLOT_THEME.blockedText }]} />
+                <Text style={styles.legendText}>Has Blocked</Text>
+              </View>
+            </View>
+
+            {/* Selected Calendar Date Summary Card */}
+            <View style={styles.availabilityCard}>
+              <View style={styles.availTopRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.availTitle}>
+                    {dayMeta.label === 'Today' || dayMeta.label === 'Tomorrow'
+                      ? `${dayMeta.label} • ${dayMeta.fullDateTag}`
+                      : dayMeta.fullDateTag}
+                  </Text>
+                  <Text style={styles.availCountLine}>
+                    <Text style={{ color: SLOT_THEME.availableText, fontWeight: '900' }}>
+                      {stats.available} of {stats.total}
+                    </Text>{' '}
+                    <Text style={{ color: SLOT_THEME.navy, fontWeight: '800' }}>hrs open</Text>
+                  </Text>
+                </View>
+                <Button
+                  title="Manage Day Slots"
+                  small
+                  onPress={() => setViewMode('Daily')}
+                />
+              </View>
+            </View>
+          </View>
+        )}
+      </ScrollView>
+
+      {/* Slot Details & Action Bottom Sheet Modal */}
       <Modal
         transparent
         visible={Boolean(activeSlot)}
-        animationType="fade"
+        animationType="slide"
         onRequestClose={() => setActiveSlot(null)}
       >
-        <View style={styles.modalBackdrop}>
-          <Card style={styles.modalCard}>
-            <Text style={styles.modalTitle}>
-              {dayInfo.label} · {activeSlot?.time}
-            </Text>
-            <Text style={styles.modalSub}>
-              {activeSlot?.status === 'Blocked'
-                ? `Currently blocked: ${activeSlot.blockReason}`
-                : `Court 1 is open (₹${courtSettings.pricePerHour}/hr)`}
-            </Text>
+        <View style={styles.sheetBackdrop}>
+          <Pressable style={{ flex: 1 }} onPress={() => setActiveSlot(null)} />
+          <View style={styles.bottomSheetCard}>
+            <View style={styles.sheetHandle} />
+
+            <View style={styles.sheetHeadRow}>
+              <View style={{ flex: 1, paddingRight: 10 }}>
+                <Text style={styles.sheetTitle}>
+                  {dayMeta.fullDateTag} • {activeSlot?.time}
+                </Text>
+                <Text style={styles.sheetSubtitle}>
+                  Court 1 • ₹{courtSettings.pricePerHour} / {courtSettings.slotDuration}
+                </Text>
+              </View>
+              <Pressable onPress={() => setActiveSlot(null)} hitSlop={10}>
+                <X size={20} color={SLOT_THEME.muted} />
+              </Pressable>
+            </View>
 
             {activeSlot?.status === 'Available' ? (
-              <>
+              <View>
+                <View style={[styles.detailPillBox, { backgroundColor: SLOT_THEME.availableBg }]}>
+                  <CheckCircle2 size={16} color={SLOT_THEME.availableText} />
+                  <Text style={[styles.detailPillMsg, { color: SLOT_THEME.availableText }]}>
+                    Slot is Open — ₹{courtSettings.pricePerHour} per hour
+                  </Text>
+                </View>
+
                 <Button
                   title={`Book 1 Hour (${activeSlot.time})`}
                   icon={Plus}
@@ -425,7 +921,7 @@ export function SlotsScreen({ navigation, route }) {
                       durationHours: 1,
                     });
                   }}
-                  style={{ width: '100%', marginTop: 16 }}
+                  style={{ width: '100%', marginTop: 14 }}
                 />
 
                 {slots[activeSlot.index + 1]?.status === 'Available' ? (
@@ -449,7 +945,7 @@ export function SlotsScreen({ navigation, route }) {
 
                 <View style={styles.orRow}>
                   <View style={styles.orLine} />
-                  <Text style={styles.orText}>OR BLOCK FOR MAINTENANCE</Text>
+                  <Text style={styles.orText}>OR BLOCK THIS SLOT</Text>
                   <View style={styles.orLine} />
                 </View>
 
@@ -464,43 +960,105 @@ export function SlotsScreen({ navigation, route }) {
                   ))}
                 </View>
 
+                <Input
+                  label="Block Reason"
+                  value={blockReason}
+                  onChangeText={setBlockReason}
+                  placeholder="Enter reason (e.g. Court maintenance)"
+                  containerStyle={{ marginTop: 10, marginBottom: 8 }}
+                />
+
                 <Button
                   title="Block Slot"
                   icon={LockKeyhole}
                   variant="danger"
                   onPress={() => {
-                    blockSlot(selectedDateKey, activeSlot.time, blockReason);
-                    setFeedback(`Blocked ${activeSlot.time} on ${dayInfo.label}.`);
+                    const ok = blockSlot(selectedDateKey, activeSlot.time, blockReason);
+                    setFeedback(
+                      ok
+                        ? `Blocked ${activeSlot.time} on ${dayMeta.fullDateTag}.`
+                        : 'Booked slots cannot be blocked.',
+                    );
                     setActiveSlot(null);
                   }}
-                  style={{ width: '100%', marginTop: 12 }}
+                  style={{ width: '100%' }}
                 />
-              </>
-            ) : activeSlot?.status === 'Blocked' ? (
-              <Button
-                title="Unblock Slot"
-                icon={Unlock}
-                variant="success"
-                onPress={() => {
-                  unblockSlot(selectedDateKey, activeSlot.time);
-                  setFeedback(`Unblocked ${activeSlot.time} on ${dayInfo.label}.`);
-                  setActiveSlot(null);
-                }}
-                style={{ width: '100%', marginTop: 16 }}
-              />
-            ) : null}
+              </View>
+            ) : activeSlot?.status === 'Booked' && activeSlot?.booking ? (
+              <View style={{ gap: 12 }}>
+                <View style={[styles.detailPillBox, { backgroundColor: SLOT_THEME.bookedBg }]}>
+                  <Clock3 size={16} color={SLOT_THEME.red} />
+                  <Text style={[styles.detailPillMsg, { color: SLOT_THEME.red }]}>
+                    Booked Slot • Cannot be blocked while active
+                  </Text>
+                </View>
 
-            <Button
-              title="Close"
-              variant="outline"
-              onPress={() => setActiveSlot(null)}
-              style={{ width: '100%', marginTop: 10 }}
-            />
-          </Card>
+                <View style={styles.bookedSummaryCard}>
+                  <View style={styles.bookedSummaryRow}>
+                    <View style={styles.bookedAvatar}>
+                      <UserRound size={18} color={SLOT_THEME.navy} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.bookedName}>{activeSlot.booking.customer}</Text>
+                      <Text style={styles.bookedId}>
+                        Booking ID: {activeSlot.booking.id} • {activeSlot.booking.phone}
+                      </Text>
+                    </View>
+                    <Badge value={activeSlot.booking.payment} />
+                  </View>
+
+                  <View style={styles.bookedMetaDivider} />
+
+                  <View style={styles.bookedMetaLine}>
+                    <Text style={styles.bookedMetaLbl}>Date & Time</Text>
+                    <Text style={styles.bookedMetaVal}>
+                      {dayMeta.fullDateTag} • {activeSlot.booking.time}
+                    </Text>
+                  </View>
+                  <View style={styles.bookedMetaLine}>
+                    <Text style={styles.bookedMetaLbl}>Amount</Text>
+                    <Text style={styles.bookedMetaVal}>
+                      ₹{activeSlot.booking.amount} ({activeSlot.booking.method || 'Cash'})
+                    </Text>
+                  </View>
+                </View>
+
+                <Button
+                  title="View Booking Details"
+                  icon={Eye}
+                  onPress={() => {
+                    const bookingId = activeSlot.booking.id;
+                    setActiveSlot(null);
+                    navigation.navigate('BookingDetails', { id: bookingId });
+                  }}
+                />
+              </View>
+            ) : activeSlot?.status === 'Blocked' ? (
+              <View style={{ gap: 12 }}>
+                <View style={[styles.detailPillBox, { backgroundColor: SLOT_THEME.blockedBg }]}>
+                  <LockKeyhole size={16} color={SLOT_THEME.blockedText} />
+                  <Text style={[styles.detailPillMsg, { color: SLOT_THEME.blockedText }]}>
+                    Blocked: {activeSlot.blockReason || 'Court Maintenance'}
+                  </Text>
+                </View>
+
+                <Button
+                  title="Unblock Slot"
+                  icon={Unlock}
+                  variant="success"
+                  onPress={() => {
+                    unblockSlot(selectedDateKey, activeSlot.time);
+                    setFeedback(`Unblocked ${activeSlot.time} on ${dayMeta.fullDateTag}.`);
+                    setActiveSlot(null);
+                  }}
+                />
+              </View>
+            ) : null}
+          </View>
         </View>
       </Modal>
 
-      {/* Share Open Slots WhatsApp Message Modal */}
+      {/* Share Open Slots Modal */}
       <Modal
         transparent
         visible={shareOpen}
@@ -509,9 +1067,9 @@ export function SlotsScreen({ navigation, route }) {
       >
         <View style={styles.modalBackdrop}>
           <Card style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Share Open Slots ({dayInfo.label})</Text>
+            <Text style={styles.modalTitle}>Share Open Slots ({dayMeta.longDayTitle})</Text>
             <Text style={styles.modalSub}>
-              Ready-to-paste WhatsApp update for players ({stats.available} open slots)
+              {stats.available} open slot{stats.available === 1 ? '' : 's'} available on Court 1
             </Text>
 
             <View style={styles.sharePreviewBox}>
@@ -565,7 +1123,7 @@ export function SlotsScreen({ navigation, route }) {
           </Card>
         </View>
       </Modal>
-    </Screen>
+    </SafeAreaView>
   );
 }
 
@@ -993,51 +1551,501 @@ export function BlockSlotScreen({ navigation, route }) {
 }
 
 const styles = StyleSheet.create({
-  headerBtn: { borderWidth: 1, borderColor: 'rgba(255,255,255,0.35)' },
-  topControls: {
+  slotsSafe: { flex: 1, backgroundColor: SLOT_THEME.red },
+  slotsRedHeader: {
+    backgroundColor: SLOT_THEME.red,
+    paddingTop: 10,
+    paddingBottom: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  headerBackBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTitle: {
+    color: '#FFFFFF',
+    fontSize: 20,
+    fontWeight: '900',
+    letterSpacing: 0.2,
+  },
+  headerSubtitle: {
+    color: 'rgba(255,255,255,0.9)',
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  headerBlockPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderRadius: 99,
+    backgroundColor: SLOT_THEME.redDark,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.38)',
+  },
+  headerBlockText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  slotsBody: {
+    flex: 1,
+    backgroundColor: SLOT_THEME.bg,
+  },
+  scrollPad: { paddingTop: 14, paddingBottom: 30 },
+
+  viewTabsRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 14,
+  },
+  viewTabPill: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 10,
+    paddingHorizontal: 6,
+    borderRadius: 99,
+    borderWidth: 1,
+  },
+  viewTabIdle: {
+    backgroundColor: SLOT_THEME.card,
+    borderColor: SLOT_THEME.border,
+  },
+  viewTabActive: {
+    backgroundColor: SLOT_THEME.red,
+    borderColor: SLOT_THEME.red,
+  },
+  viewTabText: {
+    color: SLOT_THEME.navy,
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  viewTabTextActive: {
+    color: '#FFFFFF',
+  },
+
+  dateStepperRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
-    marginBottom: 14,
+    marginBottom: 12,
   },
-  segmentWrap: {
+  stepperCircleBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: SLOT_THEME.card,
+    borderWidth: 1,
+    borderColor: SLOT_THEME.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...shadow,
+  },
+  stepperCenterLabel: {
     flex: 1,
     flexDirection: 'row',
-    backgroundColor: colors.white,
-    borderRadius: 13,
-    padding: 4,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  segmentBtn: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: 10,
     alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingHorizontal: 8,
   },
-  segmentActive: { backgroundColor: colors.red },
-  segmentText: { color: colors.muted, fontSize: 12, fontWeight: '800' },
-  segmentTextActive: { color: colors.white },
-  calendarPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 13,
-    paddingVertical: 10,
-    borderRadius: 13,
-    backgroundColor: colors.lightRed,
-    borderWidth: 1,
-    borderColor: colors.redBorder,
+  stepperDateText: {
+    color: SLOT_THEME.navy,
+    fontSize: 15.5,
+    fontWeight: '900',
   },
-  calendarPillText: { color: colors.red, fontSize: 12, fontWeight: '800' },
 
-  dayStepper: {
+  dateStripScroll: {
+    gap: 8,
+    paddingBottom: 14,
+    paddingRight: 6,
+  },
+  dateCardPill: {
+    width: 60,
+    paddingVertical: 10,
+    paddingHorizontal: 4,
+    borderRadius: 16,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...shadow,
+  },
+  dateCardPillIdle: {
+    backgroundColor: SLOT_THEME.card,
+    borderColor: SLOT_THEME.border,
+  },
+  dateCardPillActive: {
+    backgroundColor: SLOT_THEME.red,
+    borderColor: SLOT_THEME.red,
+  },
+  datePillDow: {
+    color: SLOT_THEME.muted,
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  datePillNum: {
+    color: SLOT_THEME.navy,
+    fontSize: 18,
+    fontWeight: '900',
+    marginTop: 2,
+  },
+  datePillMonth: {
+    color: SLOT_THEME.muted,
+    fontSize: 10.5,
+    fontWeight: '700',
+    marginTop: 1,
+  },
+  datePillSubTag: {
+    color: SLOT_THEME.red,
+    fontSize: 9.5,
+    fontWeight: '800',
+    marginTop: 1,
+  },
+
+  availabilityCard: {
+    backgroundColor: SLOT_THEME.card,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: SLOT_THEME.border,
+    padding: 15,
+    gap: 12,
+    ...shadow,
+  },
+  availTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+  },
+  availCourtBadge: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: SLOT_THEME.lightBlue,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  availTitle: {
+    color: SLOT_THEME.navy,
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  availCountLine: {
+    fontSize: 15,
+    marginTop: 2,
+  },
+  availCourtDiagram: {
+    padding: 5,
+    borderRadius: 12,
+    backgroundColor: '#F3F7FF',
+    borderWidth: 1,
+    borderColor: '#DCE8FD',
+  },
+  availLegendRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingTop: 2,
+  },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  legendDot: { width: 8, height: 8, borderRadius: 4 },
+  legendText: { color: SLOT_THEME.navy, fontSize: 11.5, fontWeight: '700' },
+
+  shareOpenSlotsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingVertical: 11,
+    borderRadius: 99,
+    backgroundColor: '#FDECEE',
+    borderWidth: 1,
+    borderColor: '#FAD4D9',
+  },
+  shareOpenSlotsText: {
+    color: SLOT_THEME.red,
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+
+  periodSection: {
+    marginTop: 16,
+  },
+  periodHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 10,
   },
+  periodTitleLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  periodRedBar: {
+    width: 3.5,
+    height: 18,
+    borderRadius: 2,
+    backgroundColor: SLOT_THEME.red,
+  },
+  periodHeadingText: {
+    color: SLOT_THEME.navy,
+    fontSize: 15,
+    fontWeight: '900',
+  },
+  periodCollapseCircle: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: SLOT_THEME.card,
+    borderWidth: 1,
+    borderColor: SLOT_THEME.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  slotGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: 10,
+  },
+  slotCard: {
+    width: '48.4%',
+    backgroundColor: SLOT_THEME.card,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: SLOT_THEME.border,
+    padding: 11,
+    gap: 8,
+    ...shadow,
+  },
+  slotCardBookedBorder: {
+    borderColor: '#FACDD3',
+  },
+  slotCardBlockedBorder: {
+    borderColor: '#FDE0A6',
+  },
+  slotCardTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 4,
+  },
+  slotCardTime: {
+    flex: 1,
+    color: SLOT_THEME.navy,
+    fontSize: 13,
+    fontWeight: '900',
+  },
+  slotChevronCircle: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#F2F5FB',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  slotCardBottom: {
+    gap: 6,
+  },
+  slotSubLabel: {
+    color: SLOT_THEME.muted,
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  slotStatusBadge: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 99,
+  },
+  slotStatusText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+
+  weekRowCard: {
+    backgroundColor: SLOT_THEME.card,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: SLOT_THEME.border,
+    padding: 14,
+    gap: 10,
+    ...shadow,
+  },
+  weekRowHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  weekDateBadge: {
+    width: 46,
+    height: 46,
+    borderRadius: 14,
+    backgroundColor: SLOT_THEME.redSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  weekDowText: {
+    color: SLOT_THEME.red,
+    fontSize: 9.5,
+    fontWeight: '800',
+  },
+  weekNumText: {
+    color: SLOT_THEME.red,
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  weekTitleText: {
+    color: SLOT_THEME.navy,
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  weekCountsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 3,
+  },
+  weekCountChip: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  weekUtilPct: {
+    color: SLOT_THEME.navy,
+    fontSize: 15,
+    fontWeight: '900',
+  },
+
+  calBoxCard: {
+    backgroundColor: SLOT_THEME.card,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: SLOT_THEME.border,
+    padding: 12,
+    ...shadow,
+  },
+  calDayFullSoft: {
+    backgroundColor: '#FEF2F2',
+  },
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(16, 29, 58, 0.45)',
+    justifyContent: 'flex-end',
+  },
+  bottomSheetCard: {
+    backgroundColor: SLOT_THEME.card,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: 20,
+    paddingTop: 10,
+    paddingBottom: 26,
+  },
+  sheetHandle: {
+    width: 42,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#D6DDEA',
+    alignSelf: 'center',
+    marginBottom: 14,
+  },
+  sheetHeadRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 12,
+  },
+  sheetTitle: {
+    color: SLOT_THEME.navy,
+    fontSize: 17,
+    fontWeight: '900',
+  },
+  sheetSubtitle: {
+    color: SLOT_THEME.muted,
+    fontSize: 12.5,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  detailPillBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+  },
+  detailPillMsg: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  bookedSummaryCard: {
+    backgroundColor: SLOT_THEME.bg,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: SLOT_THEME.border,
+    padding: 14,
+    gap: 10,
+  },
+  bookedSummaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  bookedAvatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: SLOT_THEME.lightBlue,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bookedName: {
+    color: SLOT_THEME.navy,
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  bookedId: {
+    color: SLOT_THEME.muted,
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 1,
+  },
+  bookedMetaDivider: {
+    height: 1,
+    backgroundColor: SLOT_THEME.border,
+  },
+  bookedMetaLine: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  bookedMetaLbl: {
+    color: SLOT_THEME.muted,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  bookedMetaVal: {
+    color: SLOT_THEME.navy,
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+
   stepArrow: {
     width: 36,
     height: 36,
@@ -1048,80 +2056,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  dayTitle: { color: colors.navy, fontSize: 15, fontWeight: '800' },
-
-  dateStrip: { gap: 8, paddingBottom: 14 },
-  dateChip: {
-    width: 58,
-    paddingVertical: 10,
-    borderRadius: 16,
-    backgroundColor: colors.white,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-    ...shadow,
-  },
-  dateChipActive: { backgroundColor: colors.red, borderColor: colors.red },
-  dateDow: { color: colors.muted, fontSize: 9, fontWeight: '800' },
-  dateNum: { color: colors.navy, fontSize: 17, fontWeight: '900', marginVertical: 2 },
-  dateTag: { color: colors.muted, fontSize: 9, fontWeight: '700' },
-
-  summaryCard: { padding: 15, gap: 10 },
   summaryTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   summaryTitle: { color: colors.navy, fontSize: 15, fontWeight: '900' },
   summaryCount: { color: colors.red, fontSize: 12, fontWeight: '800', marginTop: 2 },
-  legendRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 2 },
-  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  legendDot: { width: 8, height: 8, borderRadius: 4 },
-  legendText: { color: colors.muted, fontSize: 11, fontWeight: '700' },
-
-  periodHeading: {
-    color: colors.navy,
-    fontSize: 13,
-    fontWeight: '800',
-    marginBottom: 10,
-    letterSpacing: 0.2,
-  },
-  slotGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10 },
-  slotBox: {
-    width: '48.2%',
-    borderRadius: 15,
-    padding: 12,
-    borderWidth: 1,
-  },
-  slotAvailable: {
-    backgroundColor: colors.white,
-    borderColor: colors.successBorder,
-  },
-  slotBooked: {
-    backgroundColor: colors.lightRed,
-    borderColor: colors.redBorder,
-  },
-  slotBlocked: {
-    backgroundColor: colors.warningSoft,
-    borderColor: colors.warningBorder,
-  },
-  slotTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  slotTime: { fontSize: 12, fontWeight: '900' },
-  slotSub: { color: colors.muted, fontSize: 11, fontWeight: '600', marginTop: 4 },
-  slotFooter: { marginTop: 8 },
-
-  weekCard: { padding: 15, gap: 10 },
-  weekCardHead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  weekDayPill: {
-    width: 46,
-    height: 46,
-    borderRadius: 14,
-    backgroundColor: colors.lightRed,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  weekDow: { color: colors.red, fontSize: 9, fontWeight: '800' },
-  weekNum: { color: colors.red, fontSize: 16, fontWeight: '900' },
-  weekDayTitle: { color: colors.navy, fontSize: 14, fontWeight: '800' },
-  weekMeta: { color: colors.muted, fontSize: 12, marginTop: 2 },
-  weekPct: { color: colors.navy, fontSize: 15, fontWeight: '900' },
-
   modalBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(23, 32, 51, 0.56)',
@@ -1131,7 +2068,7 @@ const styles = StyleSheet.create({
   modalCard: { padding: 20, borderRadius: 22, maxHeight: '88%' },
   modalTitle: { color: colors.navy, fontSize: 17, fontWeight: '900', textAlign: 'center' },
   modalSub: { color: colors.muted, fontSize: 13, textAlign: 'center', marginTop: 4 },
-  orRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginVertical: 16 },
+  orRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginVertical: 14 },
   orLine: { flex: 1, height: 1, backgroundColor: colors.border },
   orText: { color: colors.muted, fontSize: 10, fontWeight: '800', letterSpacing: 0.8 },
   reasonWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
