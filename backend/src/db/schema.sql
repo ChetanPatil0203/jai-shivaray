@@ -89,8 +89,58 @@ CREATE TABLE IF NOT EXISTS notifications (
   time_label VARCHAR(40) NOT NULL DEFAULT 'Just now',
   is_read TINYINT(1) NOT NULL DEFAULT 0,
   type VARCHAR(30) NOT NULL DEFAULT 'booking',
+  notification_type VARCHAR(50) NULL,
   booking_id VARCHAR(20) NULL,
+  customer_name VARCHAR(120) NULL,
+  booking_date VARCHAR(40) NULL,
+  start_time VARCHAR(20) NULL,
+  end_time VARCHAR(20) NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS admin_sessions (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  session_id VARCHAR(64) NOT NULL UNIQUE,
+  admin_user_id INT NOT NULL,
+  device_id VARCHAR(120) NULL,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  expires_at DATETIME NOT NULL,
+  revoked_at DATETIME NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_admin_sessions_admin_active (admin_user_id, is_active),
+  INDEX idx_admin_sessions_active_exp (is_active, expires_at)
+);
+
+CREATE TABLE IF NOT EXISTS admin_device_tokens (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  admin_user_id INT NOT NULL,
+  session_id VARCHAR(64) NOT NULL,
+  device_token VARCHAR(512) NOT NULL UNIQUE,
+  device_platform VARCHAR(30) NOT NULL DEFAULT 'android',
+  device_id VARCHAR(120) NULL,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  last_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_device_active_session (is_active, session_id),
+  INDEX idx_device_admin_user (admin_user_id),
+  INDEX idx_device_id (device_id)
+);
+
+CREATE TABLE IF NOT EXISTS push_notification_logs (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  event_key VARCHAR(120) NOT NULL UNIQUE,
+  notification_type VARCHAR(50) NOT NULL,
+  booking_id VARCHAR(20) NULL,
+  status VARCHAR(30) NOT NULL DEFAULT 'pending',
+  targeted_count INT NOT NULL DEFAULT 0,
+  success_count INT NOT NULL DEFAULT 0,
+  failure_count INT NOT NULL DEFAULT 0,
+  error_summary TEXT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_push_logs_booking (booking_id)
 );
 
 CREATE TABLE IF NOT EXISTS activities (

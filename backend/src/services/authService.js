@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const { pool } = require('../config/db');
 const { computeInitials, mapAdmin, normalizePhoneDigits } = require('../db/mappers');
@@ -14,7 +15,7 @@ function findAdminByIdentifier(rows, { username, phone }) {
   );
 }
 
-async function loginAdmin({ username, phone, password }) {
+async function loginAdmin({ username, phone, password, deviceId }) {
   const cleanUser = String(username || phone || '').trim();
   if (!cleanUser || !password) {
     throw new AppError(400, 'Enter your admin username and password.');
@@ -31,8 +32,37 @@ async function loginAdmin({ username, phone, password }) {
     throw new AppError(401, 'Invalid username or password.');
   }
 
-  const token = signAdminToken(admin);
-  return { token, admin: mapAdmin(admin) };
+  const sessionId = crypto.randomUUID();
+  const cleanDeviceId = deviceId ? String(deviceId).trim().slice(0, 120) : null;
+  await pool.query(
+    `INSERT INTO admin_sessions (session_id, admin_user_id, device_id, is_active, expires_at)
+     VALUES (?, ?, ?, 1, DATE_ADD(NOW(), INTERVAL 7 DAY))`,
+    [sessionId, admin.id, cleanDeviceId],
+  );
+
+  const token = signAdminToken(admin, sessionId);
+  return { token, sessionId, admin: mapAdmin(admin) };
+}
+
+async function logoutAdminSession({ adminUserId, sessionId, deviceToken }) {
+  if (sessionId) {
+    await pool.query(
+      'UPDATE admin_sessions SET is_active = 0, revoked_at = NOW() WHERE session_id = ? AND admin_user_id = ?',
+      [sessionId, adminUserId],
+    );
+    await pool.query(
+      'UPDATE admin_device_tokens SET is_active = 0, updated_at = NOW() WHERE session_id = ? AND admin_user_id = ?',
+      [sessionId, adminUserId],
+    );
+  }
+  const cleanToken = String(deviceToken || '').trim();
+  if (cleanToken) {
+    await pool.query(
+      'UPDATE admin_device_tokens SET is_active = 0, updated_at = NOW() WHERE device_token = ? AND admin_user_id = ?',
+      [cleanToken, adminUserId],
+    );
+  }
+  return { loggedOut: true };
 }
 
 async function requestPasswordReset({ username, phone }) {
@@ -141,6 +171,7 @@ async function changeAdminPassword(adminId, { currentPassword, newPassword }) {
 
 module.exports = {
   loginAdmin,
+  logoutAdminSession,
   requestPasswordReset,
   resetAdminPassword,
   getAdminProfile,

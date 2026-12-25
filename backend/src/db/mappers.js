@@ -161,6 +161,9 @@ function mapCustomer(row) {
 
 function mapNotification(row) {
   if (!row) return null;
+  const startTime = row.start_time || '';
+  const endTime = row.end_time || '';
+  const bookingTime = startTime && endTime ? `${startTime} - ${endTime}` : startTime || '';
   return {
     id: row.id,
     title: row.title,
@@ -168,7 +171,14 @@ function mapNotification(row) {
     time: row.time_label,
     read: Boolean(row.is_read),
     type: row.type,
+    notificationType: row.notification_type || '',
     bookingId: row.booking_id || null,
+    customerName: row.customer_name || '',
+    bookingDate: row.booking_date || '',
+    startTime,
+    endTime,
+    bookingTime,
+    createdAt: row.created_at || null,
   };
 }
 

@@ -1,5 +1,6 @@
 const { pool } = require('../config/db');
 const { makeId, mapBooking, normalizePhoneDigits, toDateKey } = require('../db/mappers');
+const pushService = require('./pushService');
 const AppError = require('../utils/AppError');
 
 async function listPaymentsWithSummary() {
@@ -94,23 +95,57 @@ async function updatePaymentManual(bookingId, { payment, method = 'Cash', amount
       ],
     );
 
+    const { startTime: payStart, endTime: payEnd } = pushService.splitTimeRange(target.time_slot);
     const [[settingsRow]] = await conn.query('SELECT payment_alerts FROM court_settings WHERE id = 1');
     if (settingsRow?.payment_alerts) {
       await conn.query(
-        'INSERT INTO notifications (id, title, body, time_label, is_read, type, booking_id) VALUES (?, ?, ?, ?, 0, ?, ?)',
+        `INSERT INTO notifications
+          (id, title, body, time_label, is_read, type, notification_type, booking_id, customer_name, booking_date, start_time, end_time)
+         VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
         [
           makeId('N'),
-          nowPaid ? 'Payment updated to Paid' : 'Payment marked Unpaid',
+          nowPaid ? 'Payment Received' : 'Payment marked Unpaid',
           `₹${nextAmount} (${method}) for ${target.customer_name} (${target.id}).`,
           'Just now',
           'payment',
+          nowPaid ? 'PAYMENT_RECEIVED' : 'PAYMENT_UPDATED',
           target.id,
+          target.customer_name,
+          target.booking_date,
+          payStart,
+          payEnd,
         ],
       );
     }
 
     const [updated] = await conn.query('SELECT * FROM bookings WHERE id = ?', [target.id]);
     await conn.commit();
+
+    if (nowPaid && !wasPaid && settingsRow?.payment_alerts) {
+      try {
+        await Promise.race([
+          pushService.sendBookingEventPush({
+            eventKey: `PAYMENT_RECEIVED:${target.id}:${Date.now()}`,
+            notificationType: 'PAYMENT_RECEIVED',
+            bookingId: target.id,
+            title: 'Payment Received',
+            body: `Customer: ${target.customer_name}\nDate: ${target.booking_date}\nTime: ${payStart} - ${payEnd}\nPaid: ₹${nextAmount} (${method})`,
+            data: {
+              notification_type: 'PAYMENT_RECEIVED',
+              booking_id: target.id,
+              customer_id: target.customer_id || '',
+              booking_date: target.booking_date,
+              start_time: payStart,
+              end_time: payEnd,
+              route: 'BookingDetails',
+            },
+          }),
+          new Promise((resolve) => setTimeout(resolve, 2500)),
+        ]);
+      } catch {
+        // non-blocking push failure
+      }
+    }
     return { booking: mapBooking(updated[0]) };
   } catch (err) {
     await conn.rollback();

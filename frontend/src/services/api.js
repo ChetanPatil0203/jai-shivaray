@@ -123,12 +123,14 @@ async function request(path, { method = 'GET', body, auth = true, timeoutMs = 55
 export const api = {
   health: () => request('/health', { auth: false, timeoutMs: 55000 }),
   sync: (payload) => request('/sync', { method: 'POST', body: payload, timeoutMs: 55000 }),
-  login: (usernameOrPhone, password) =>
+  login: (usernameOrPhone, password, deviceId = null) =>
     request('/auth/login', {
       method: 'POST',
-      body: { username: usernameOrPhone, phone: usernameOrPhone, password },
+      body: { username: usernameOrPhone, phone: usernameOrPhone, password, deviceId },
       auth: false,
     }),
+  logoutAdmin: (payload = {}) =>
+    request('/auth/logout', { method: 'POST', body: payload, timeoutMs: 8000 }),
   forgotPassword: (usernameOrPhone) =>
     request('/auth/forgot-password', {
       method: 'POST',
@@ -142,6 +144,7 @@ export const api = {
       auth: false,
     }),
   bootstrap: () => request('/bootstrap'),
+  getBookingById: (id) => request(`/bookings/${encodeURIComponent(id)}`),
   createBookings: (payload) => request('/bookings', { method: 'POST', body: payload }),
   confirmBooking: (id) => request(`/bookings/${encodeURIComponent(id)}/confirm`, { method: 'PATCH' }),
   cancelBooking: (id) => request(`/bookings/${encodeURIComponent(id)}/cancel`, { method: 'PATCH' }),
@@ -158,9 +161,16 @@ export const api = {
   unblockSlotsBulk: (date, times) =>
     request('/slots/unblock-bulk', { method: 'POST', body: { date, times } }),
   markNotificationRead: (id) =>
-    request(`/notifications/${encodeURIComponent(id)}/read`, { method: 'PATCH' }),
+    request(`/admin/notifications/${encodeURIComponent(id)}/read`, { method: 'PATCH' }),
   markAllNotificationsRead: () =>
-    request('/notifications/read-all', { method: 'PATCH' }),
+    request('/admin/notifications/read-all', { method: 'PATCH' }),
+  listAdminNotifications: () => request('/admin/notifications'),
+  registerAdminDevice: (payload) =>
+    request('/admin/devices/register', { method: 'POST', body: payload, timeoutMs: 12000 }),
+  refreshAdminDeviceToken: (payload) =>
+    request('/admin/devices/refresh-token', { method: 'POST', body: payload, timeoutMs: 12000 }),
+  logoutAdminDevice: (payload = {}) =>
+    request('/admin/devices/logout', { method: 'POST', body: payload, timeoutMs: 8000 }),
   updateProfile: (payload) => request('/auth/profile', { method: 'PUT', body: payload }),
   changePassword: (currentPassword, newPassword) =>
     request('/auth/change-password', {

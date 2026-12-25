@@ -12,6 +12,7 @@ const {
   parseTimeRangeHours,
 } = require('../db/mappers');
 const { signCustomerToken } = require('../middleware/auth');
+const pushService = require('./pushService');
 const AppError = require('../utils/AppError');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'jai-shivaray-kelivanam-secret-2025';
@@ -358,11 +359,13 @@ async function createCustomerBooking({
     }
 
     const slotTimesSummary = matchedSlots.map((s) => s.time).join(', ');
+    const { startTime } = pushService.splitTimeRange(matchedSlots[0].time);
+    const { endTime } = pushService.splitTimeRange(matchedSlots[matchedSlots.length - 1].time);
     await conn.query(
       'INSERT INTO activities (id, title, detail, time_label, tone) VALUES (?, ?, ?, ?, ?)',
       [
         makeId('A'),
-        'QR payment verification needed',
+        'New website booking',
         `${cleanName} · ${dateKey}, ${slotTimesSummary} (₹${totalFee})`,
         'Just now',
         'warning',
@@ -370,16 +373,21 @@ async function createCustomerBooking({
     );
 
     await conn.query(
-      'INSERT INTO notifications (id, title, body, time_label, is_read, type, booking_id) VALUES (?, ?, ?, ?, 0, ?, ?)',
+      `INSERT INTO notifications
+        (id, title, body, time_label, is_read, type, notification_type, booking_id, customer_name, booking_date, start_time, end_time)
+       VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
       [
         makeId('N'),
-        matchedSlots.length > 1
-          ? `Verify ${matchedSlots.length}-slot payment (₹${totalFee})`
-          : 'Verify payment screenshot',
-        `${cleanName} (${digits}) uploaded ₹${totalFee} UPI QR screenshot for ${dateKey}: ${slotTimesSummary}.${cleanUtr ? ` UTR: ${cleanUtr}.` : ''} Verify in Admin App to confirm.`,
+        '🏸 New Booking Received!',
+        `Customer: ${cleanName}\nDate: ${dateKey}\nTime: ${startTime} - ${endTime}\nCourt: Jai Shivaray Kelivanam\nFee: ₹${totalFee}`,
         'Just now',
-        'payment',
+        'booking',
+        'NEW_BOOKING',
         createdIds[0],
+        cleanName,
+        dateKey,
+        startTime,
+        endTime,
       ],
     );
 
@@ -388,6 +396,24 @@ async function createCustomerBooking({
       [createdIds],
     );
     await conn.commit();
+
+    // Trigger FCM push only after MySQL booking transaction commits cleanly
+    try {
+      await Promise.race([
+        pushService.sendNewBookingPush({
+          bookingId: createdIds[0],
+          customerId,
+          customerName: cleanName,
+          bookingDate: dateKey,
+          startTime,
+          endTime,
+          amount: totalFee,
+        }),
+        new Promise((resolve) => setTimeout(resolve, 3500)),
+      ]);
+    } catch (pushErr) {
+      console.error('[FCM Booking Push Error]', pushErr?.message || pushErr);
+    }
 
     const sanitizedList = insertedRows.map((row) =>
       sanitizeCustomerBooking(mapBooking(row), todayKey, currentHour),
@@ -725,22 +751,56 @@ async function cancelCustomerBooking(phoneDigits, bookingId) {
     const [[settingsRow]] = await conn.query(
       'SELECT cancellation_alerts FROM court_settings WHERE id = 1',
     );
+    const { startTime: cancelStart, endTime: cancelEnd } = pushService.splitTimeRange(target.time_slot);
     if (settingsRow?.cancellation_alerts) {
       await conn.query(
-        'INSERT INTO notifications (id, title, body, time_label, is_read, type, booking_id) VALUES (?, ?, ?, ?, 0, ?, ?)',
+        `INSERT INTO notifications
+          (id, title, body, time_label, is_read, type, notification_type, booking_id, customer_name, booking_date, start_time, end_time)
+         VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
         [
           makeId('N'),
-          'Booking cancelled by customer',
+          'Booking Cancelled',
           `${target.id} (${target.customer_name} · ${target.booking_date}, ${target.time_slot}) was cancelled from website. Slot is now open.`,
           'Just now',
           'cancellation',
+          'BOOKING_CANCELLED',
           target.id,
+          target.customer_name,
+          target.booking_date,
+          cancelStart,
+          cancelEnd,
         ],
       );
     }
 
     const [updatedRows] = await conn.query('SELECT * FROM bookings WHERE id = ?', [target.id]);
     await conn.commit();
+
+    if (settingsRow?.cancellation_alerts) {
+      try {
+        await Promise.race([
+          pushService.sendBookingEventPush({
+            eventKey: `BOOKING_CANCELLED:${target.id}`,
+            notificationType: 'BOOKING_CANCELLED',
+            bookingId: target.id,
+            title: 'Booking Cancelled',
+            body: `Customer: ${target.customer_name}\nDate: ${target.booking_date}\nTime: ${cancelStart} - ${cancelEnd}\nCourt: Jai Shivaray Kelivanam`,
+            data: {
+              notification_type: 'BOOKING_CANCELLED',
+              booking_id: target.id,
+              customer_id: target.customer_id || '',
+              booking_date: target.booking_date,
+              start_time: cancelStart,
+              end_time: cancelEnd,
+              route: 'BookingDetails',
+            },
+          }),
+          new Promise((resolve) => setTimeout(resolve, 2500)),
+        ]);
+      } catch {
+        // non-blocking push failure
+      }
+    }
     return {
       booking: sanitizeCustomerBooking(mapBooking(updatedRows[0]), todayKey, currentHour),
     };
@@ -840,22 +900,56 @@ async function rescheduleCustomerBooking(phoneDigits, bookingId, { date, time } 
     const [[settingsRow]] = await conn.query(
       'SELECT booking_alerts FROM court_settings WHERE id = 1',
     );
+    const { startTime: reschStart, endTime: reschEnd } = pushService.splitTimeRange(matchedSlot.time);
     if (settingsRow?.booking_alerts) {
       await conn.query(
-        'INSERT INTO notifications (id, title, body, time_label, is_read, type, booking_id) VALUES (?, ?, ?, ?, 0, ?, ?)',
+        `INSERT INTO notifications
+          (id, title, body, time_label, is_read, type, notification_type, booking_id, customer_name, booking_date, start_time, end_time)
+         VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
         [
           makeId('N'),
-          'Booking rescheduled by customer',
+          'Booking Rescheduled',
           `${target.id} (${target.customer_name}) rescheduled from ${target.booking_date} ${target.time_slot} to ${nextDateKey} ${matchedSlot.time}.`,
           'Just now',
           'booking',
+          'BOOKING_RESCHEDULED',
           target.id,
+          target.customer_name,
+          nextDateKey,
+          reschStart,
+          reschEnd,
         ],
       );
     }
 
     const [updatedRows] = await conn.query('SELECT * FROM bookings WHERE id = ?', [target.id]);
     await conn.commit();
+
+    if (settingsRow?.booking_alerts) {
+      try {
+        await Promise.race([
+          pushService.sendBookingEventPush({
+            eventKey: `BOOKING_RESCHEDULED:${target.id}:${nextDateKey}:${matchedSlot.time}`,
+            notificationType: 'BOOKING_RESCHEDULED',
+            bookingId: target.id,
+            title: 'Booking Rescheduled',
+            body: `Customer: ${target.customer_name}\nNew Date: ${nextDateKey}\nNew Time: ${reschStart} - ${reschEnd}\nCourt: Jai Shivaray Kelivanam`,
+            data: {
+              notification_type: 'BOOKING_RESCHEDULED',
+              booking_id: target.id,
+              customer_id: target.customer_id || '',
+              booking_date: nextDateKey,
+              start_time: reschStart,
+              end_time: reschEnd,
+              route: 'BookingDetails',
+            },
+          }),
+          new Promise((resolve) => setTimeout(resolve, 2500)),
+        ]);
+      } catch {
+        // non-blocking push failure
+      }
+    }
     return {
       booking: sanitizeCustomerBooking(mapBooking(updatedRows[0]), todayKey, currentHour),
     };

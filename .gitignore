@@ -9,6 +9,10 @@ web-build/
 .cache/
 .env*
 !.env.example
+google-services.json
+GoogleService-Info.plist
+*firebase-adminsdk*.json
+serviceAccountKey*.json
 .vite/
 vite.config.*.timestamp-*
 *.tsbuildinfo

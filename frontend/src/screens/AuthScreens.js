@@ -35,6 +35,8 @@ import {
 } from '../components/SplashArtwork';
 import { useApp } from '../context/AppContext';
 import { api, getAuthToken, setAuthToken } from '../services/api';
+import { getOrCreateDeviceId } from '../services/pushNotifications';
+import { hasPendingBookingNavigation } from '../navigation/RootNavigator';
 import {
   LOCAL_OFFLINE_TOKEN,
   requestOfflineOtp,
@@ -66,7 +68,8 @@ export function SplashScreen({ navigation }) {
   useEffect(() => {
     if (!authReady) return;
     const targetRoute = getAuthToken() ? 'Main' : 'Login';
-    const timer = setTimeout(() => navigation.replace(targetRoute), 2000);
+    const delay = targetRoute === 'Main' && hasPendingBookingNavigation() ? 50 : 2000;
+    const timer = setTimeout(() => navigation.replace(targetRoute), delay);
     return () => clearTimeout(timer);
   }, [authReady, navigation]);
 
@@ -294,7 +297,7 @@ function AuthStadiumHero({ width, height, back = false, onBack }) {
 
 export function LoginScreen({ navigation }) {
   const { width, height } = useWindowDimensions();
-  const { syncWithBackend } = useApp();
+  const { syncWithBackend, registerPushDevice } = useApp();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -326,13 +329,15 @@ export function LoginScreen({ navigation }) {
     }, 1500);
 
     try {
-      const remoteRes = await api.login(cleanUsername, password);
+      const deviceId = await getOrCreateDeviceId();
+      const remoteRes = await api.login(cleanUsername, password, deviceId);
       if (remoteRes?.token) {
         setAuthToken(remoteRes.token);
         clearTimeout(hintTimer);
         setSyncHint('');
         setLoading(false);
-        // Sync bookings smoothly in background without blocking Login transition
+        // Register active session FCM token & sync bookings in background
+        registerPushDevice().catch(() => {});
         syncWithBackend({ silent: true });
         navigation.replace('Main');
         return;

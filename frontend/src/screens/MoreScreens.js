@@ -335,8 +335,8 @@ export function MoreScreen({ navigation }) {
             title="Logout"
             icon={LogOut}
             variant="danger"
-            onPress={() => {
-              setAuthToken('');
+            onPress={async () => {
+              await logoutAdmin();
               navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
             }}
             style={{ marginTop: 20 }}
@@ -348,7 +348,13 @@ export function MoreScreen({ navigation }) {
 }
 
 export function NotificationsScreen({ navigation }) {
-  const { notifications, markNotification, markAllNotifications } = useApp();
+  const {
+    notifications,
+    markNotification,
+    markAllNotifications,
+    syncWithBackend,
+    syncing,
+  } = useApp();
   const [filter, setFilter] = useState('All');
 
   const unreadCount = notifications.filter((n) => !n.read).length;
@@ -357,10 +363,10 @@ export function NotificationsScreen({ navigation }) {
     () =>
       notifications.filter((n) => {
         if (filter === 'All') return true;
+        if (filter === 'Unread') return !n.read;
         if (filter === 'New Bookings') return n.type === 'booking';
         if (filter === 'Payments') return n.type === 'payment';
         if (filter === 'Cancellations') return n.type === 'cancellation';
-        if (filter === 'Upcoming') return n.type === 'upcoming';
         return true;
       }),
     [notifications, filter],
@@ -386,7 +392,7 @@ export function NotificationsScreen({ navigation }) {
       header={
         <RedHeader
           title="Notifications"
-          subtitle={`${unreadCount} unread updates`}
+          subtitle={`${unreadCount} unread · ${notifications.length} total`}
           back
           navigation={navigation}
           action={
@@ -404,7 +410,7 @@ export function NotificationsScreen({ navigation }) {
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.chipsRow}
       >
-        {['All', 'New Bookings', 'Payments', 'Cancellations', 'Upcoming'].map((tab) => (
+        {['All', 'Unread', 'New Bookings', 'Payments', 'Cancellations'].map((tab) => (
           <Chip
             key={tab}
             label={tab}
@@ -417,6 +423,9 @@ export function NotificationsScreen({ navigation }) {
       {filtered.length ? (
         filtered.map((item) => {
           const { Icon, color, bg } = getVisuals(item.type);
+          const timeDisplay =
+            item.bookingTime ||
+            (item.startTime && item.endTime ? `${item.startTime} - ${item.endTime}` : item.startTime || '');
           return (
             <Pressable
               key={item.id}
@@ -429,7 +438,7 @@ export function NotificationsScreen({ navigation }) {
               style={({ pressed }) => [
                 styles.notifCard,
                 !item.read && styles.notifUnread,
-                pressed && { opacity: 0.85 },
+                pressed && { opacity: 0.88 },
               ]}
             >
               <View style={[styles.notifIcon, { backgroundColor: bg }]}>
@@ -437,11 +446,69 @@ export function NotificationsScreen({ navigation }) {
               </View>
               <View style={{ flex: 1 }}>
                 <View style={styles.notifHead}>
-                  <Text style={styles.notifTitle}>{item.title}</Text>
-                  {!item.read ? <View style={styles.unreadDot} /> : null}
+                  <Text style={styles.notifTitle} numberOfLines={1}>
+                    {item.title}
+                  </Text>
+                  <View style={styles.notifStatusRow}>
+                    <View
+                      style={[
+                        styles.notifReadPill,
+                        { backgroundColor: item.read ? '#EEF1F6' : '#FFF2D9' },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.notifReadText,
+                          { color: item.read ? colors.muted : '#B45309' },
+                        ]}
+                      >
+                        {item.read ? 'Read' : 'Unread'}
+                      </Text>
+                    </View>
+                    {!item.read ? <View style={styles.unreadDot} /> : null}
+                  </View>
                 </View>
+
+                {item.customerName || item.bookingDate || timeDisplay ? (
+                  <View style={styles.notifMetaChips}>
+                    {item.customerName ? (
+                      <View style={styles.notifMetaTag}>
+                        <Text style={styles.notifMetaTagText} numberOfLines={1}>
+                          {item.customerName}
+                        </Text>
+                      </View>
+                    ) : null}
+                    {item.bookingDate ? (
+                      <View style={styles.notifMetaTag}>
+                        <Text style={styles.notifMetaTagText}>
+                          {item.bookingDate}{timeDisplay ? ` • ${timeDisplay}` : ''}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                ) : null}
+
                 <Text style={styles.notifBody}>{item.body}</Text>
-                <Text style={styles.notifTime}>{item.time}</Text>
+
+                <View style={styles.notifFooterRow}>
+                  <Text style={styles.notifTime}>{item.time}</Text>
+                  <View style={styles.notifActionsRow}>
+                    {!item.read ? (
+                      <Pressable
+                        onPress={(e) => {
+                          e?.stopPropagation?.();
+                          markNotification(item.id);
+                        }}
+                        style={styles.notifMarkOneBtn}
+                      >
+                        <Text style={styles.notifMarkOneText}>Mark read</Text>
+                      </Pressable>
+                    ) : null}
+                    {item.bookingId ? (
+                      <Text style={styles.notifOpenLink}>View Details →</Text>
+                    ) : null}
+                  </View>
+                </View>
               </View>
             </Pressable>
           );
@@ -449,7 +516,10 @@ export function NotificationsScreen({ navigation }) {
       ) : (
         <EmptyState
           title="No notifications in this category"
-          body="Alerts for court bookings, cancellations, and payments appear here."
+          body="Instant alerts for website bookings, cancellations, and payments appear here."
+          actionLabel="Refresh"
+          onAction={() => syncWithBackend({ silent: false })}
+          loading={syncing}
         />
       )}
     </Screen>
@@ -1627,8 +1697,37 @@ const styles = StyleSheet.create({
   notifIcon: { width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   notifHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   notifTitle: { color: colors.navy, fontSize: 14, fontWeight: '800', flex: 1 },
-  notifBody: { color: colors.muted, fontSize: 12, lineHeight: 17, marginTop: 3 },
-  notifTime: { color: colors.subtle, fontSize: 10, fontWeight: '700', marginTop: 5 },
+  notifStatusRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  notifReadPill: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 99 },
+  notifReadText: { fontSize: 10, fontWeight: '800' },
+  notifMetaChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 },
+  notifMetaTag: {
+    backgroundColor: '#EAF2FF',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  notifMetaTagText: { color: colors.navy, fontSize: 11, fontWeight: '700' },
+  notifBody: { color: colors.muted, fontSize: 12, lineHeight: 17, marginTop: 5 },
+  notifFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 7,
+    gap: 8,
+  },
+  notifActionsRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  notifMarkOneBtn: {
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  notifMarkOneText: { color: colors.navy, fontSize: 10.5, fontWeight: '800' },
+  notifOpenLink: { color: colors.red, fontSize: 11, fontWeight: '800' },
+  notifTime: { color: colors.subtle, fontSize: 10, fontWeight: '700' },
   unreadDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.red },
 
   periodRow: { flexDirection: 'row', gap: 8, marginBottom: 14 },

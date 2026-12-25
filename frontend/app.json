@@ -23,6 +23,18 @@
     "plugins": [
       "expo-status-bar",
       [
+        "expo-notifications",
+        {
+          "icon": "./src/assets/notification-icon.png",
+          "color": "#E7192D",
+          "defaultChannel": "jsk_booking_alerts_v1",
+          "sounds": [
+            "./src/assets/sounds/badminton_alert.wav"
+          ],
+          "enableBackgroundRemoteNotifications": true
+        }
+      ],
+      [
         "expo-build-properties",
         {
           "android": {

@@ -6,6 +6,15 @@ exports.login = asyncHandler(async (req, res) => {
   res.json(result);
 });
 
+exports.logout = asyncHandler(async (req, res) => {
+  const result = await authService.logoutAdminSession({
+    adminUserId: req.admin.id,
+    sessionId: req.admin.sid || null,
+    deviceToken: req.body?.deviceToken || req.body?.device_token || null,
+  });
+  res.json(result);
+});
+
 exports.forgotPassword = asyncHandler(async (req, res) => {
   const result = await authService.requestPasswordReset(req.body || {});
   res.json(result);

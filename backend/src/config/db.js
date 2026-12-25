@@ -140,6 +140,11 @@ async function initializeDatabase() {
   await ensureColumn('bookings', 'addons_json', 'addons_json TEXT NULL AFTER court_fee');
   await ensureColumn('bookings', 'addons_total', 'addons_total INT NOT NULL DEFAULT 0 AFTER addons_json');
   await ensureColumn('bookings', 'payment_screenshot', 'payment_screenshot LONGTEXT NULL AFTER payment_note');
+  await ensureColumn('notifications', 'notification_type', 'notification_type VARCHAR(50) NULL AFTER type');
+  await ensureColumn('notifications', 'customer_name', 'customer_name VARCHAR(120) NULL AFTER booking_id');
+  await ensureColumn('notifications', 'booking_date', 'booking_date VARCHAR(40) NULL AFTER customer_name');
+  await ensureColumn('notifications', 'start_time', 'start_time VARCHAR(20) NULL AFTER booking_date');
+  await ensureColumn('notifications', 'end_time', 'end_time VARCHAR(20) NULL AFTER start_time');
 
   await migrateLegacyDates();
   await seedIfEmpty(pool);

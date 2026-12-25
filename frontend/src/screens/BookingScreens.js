@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   Image,
@@ -1122,24 +1122,43 @@ export function BookingDetailsScreen({ route, navigation }) {
     verifyWebsitePayment,
     cancelBooking,
     updateBookingAddons,
+    refreshBookingById,
   } = useApp();
-  const booking = bookings.find((b) => b.id === route.params?.id);
+  const targetId = route.params?.id;
+  const booking = bookings.find((b) => b.id === targetId);
+  const [fetchingDetails, setFetchingDetails] = useState(false);
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
   const [proofModalOpen, setProofModalOpen] = useState(false);
   const [feedback, setFeedback] = useState('');
+
+  useEffect(() => {
+    if (!targetId) return;
+    let active = true;
+    setFetchingDetails(true);
+    Promise.resolve(refreshBookingById?.(targetId)).finally(() => {
+      if (active) setFetchingDetails(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [targetId, refreshBookingById]);
 
   if (!booking) {
     return (
       <Screen
         topColor={colors.red}
         edges={['top', 'bottom']}
-        header={<RedHeader title="Booking Not Found" back navigation={navigation} />}
+        header={<RedHeader title="Booking Details" back navigation={navigation} />}
       >
         <EmptyState
-          title="Booking unavailable"
-          body="This booking may have been removed."
-          actionLabel="Back to Bookings"
-          onAction={() => navigation.goBack()}
+          title={fetchingDetails ? 'Loading booking details...' : 'Booking unavailable'}
+          body={
+            fetchingDetails
+              ? `Fetching latest details for ${targetId} from court server.`
+              : 'This booking may have been removed.'
+          }
+          actionLabel={fetchingDetails ? undefined : 'Back to Bookings'}
+          onAction={fetchingDetails ? undefined : () => navigation.goBack()}
         />
       </Screen>
     );

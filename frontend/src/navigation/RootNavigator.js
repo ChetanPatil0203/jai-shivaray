@@ -1,10 +1,12 @@
 import React from 'react';
 import { Platform, Pressable, Text, View } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { createNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CalendarClock, CalendarDays, CreditCard, Home, LayoutGrid } from 'lucide-react-native';
 import { useApp } from '../context/AppContext';
+import { getAuthToken } from '../services/api';
 import { colors } from '../theme';
 import { SplashScreen, LoginScreen, ForgotPasswordScreen } from '../screens/AuthScreens';
 import DashboardScreen from '../screens/DashboardScreen';
@@ -22,6 +24,62 @@ import {
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
+
+export const navigationRef = createNavigationContainerRef();
+
+let pendingBookingNavId = null;
+const handledNotificationTapKeys = new Set();
+
+export function hasPendingBookingNavigation() {
+  return Boolean(pendingBookingNavId);
+}
+
+export function flushPendingBookingNavigation() {
+  if (!pendingBookingNavId || !navigationRef.isReady()) return;
+  if (!getAuthToken()) {
+    pendingBookingNavId = null;
+    return;
+  }
+  const currentRoute = navigationRef.getCurrentRoute();
+  if (currentRoute?.name === 'Splash' || currentRoute?.name === 'Login') {
+    return;
+  }
+  const targetId = pendingBookingNavId;
+  pendingBookingNavId = null;
+  if (currentRoute?.name === 'BookingDetails' && currentRoute?.params?.id === targetId) {
+    return;
+  }
+  navigationRef.navigate('BookingDetails', { id: targetId });
+}
+
+export function navigateToBookingDetails(bookingId, dedupeKey = null) {
+  const cleanId = String(bookingId || '').trim();
+  if (!cleanId) return false;
+  if (dedupeKey) {
+    if (handledNotificationTapKeys.has(dedupeKey)) return false;
+    handledNotificationTapKeys.add(dedupeKey);
+  }
+  if (!getAuthToken()) {
+    return false;
+  }
+  if (!navigationRef.isReady()) {
+    pendingBookingNavId = cleanId;
+    return true;
+  }
+  const currentRoute = navigationRef.getCurrentRoute();
+  if (currentRoute?.name === 'Splash') {
+    pendingBookingNavId = cleanId;
+    return true;
+  }
+  if (currentRoute?.name === 'Login') {
+    return false;
+  }
+  if (currentRoute?.name === 'BookingDetails' && currentRoute?.params?.id === cleanId) {
+    return false;
+  }
+  navigationRef.navigate('BookingDetails', { id: cleanId });
+  return true;
+}
 
 function CustomTabBar({ state, descriptors, navigation, unreadCount, bottomPad }) {
   const icons = {

@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
+import * as Notifications from 'expo-notifications';
 import {
   BASE_TIME_SLOTS,
   DEFAULT_ADMIN_PROFILE,
@@ -23,6 +24,13 @@ import {
   saveOfflineState,
   updateOfflineAdminPhone,
 } from '../services/localStore';
+import {
+  extractNotificationPayload,
+  handlePushTokenRefresh,
+  registerAuthenticatedDeviceForPush,
+  unregisterDeviceOnLogout,
+} from '../services/pushNotifications';
+import { navigateToBookingDetails } from '../navigation/RootNavigator';
 import { normalizeDateKey, toDateKey } from '../utils/dates';
 
 function addDaysToDateKey(dateKey, days) {
@@ -65,9 +73,11 @@ export function AppProvider({ children }) {
   const [deletedBlocks, setDeletedBlocks] = useState([]);
   const [deletedMembershipIds, setDeletedMembershipIds] = useState([]);
   const [deletedExpenseIds, setDeletedExpenseIds] = useState([]);
+  const [foregroundAlert, setForegroundAlert] = useState(null);
 
   const [activities, setActivities] = useState([]);
   const hydratedRef = useRef(false);
+  const bannerTimerRef = useRef(null);
   const syncTimerRef = useRef(null);
   const syncInFlightRef = useRef(false);
   const latestStateRef = useRef({});
@@ -232,13 +242,123 @@ export function AppProvider({ children }) {
       if (mounted) setAuthReady(true);
       if (token) {
         syncWithBackend({ silent: true });
+        if (isRemoteToken(token)) {
+          registerAuthenticatedDeviceForPush().catch(() => {});
+        }
       }
     })();
     return () => {
       mounted = false;
       if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+      if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
     };
   }, [syncWithBackend]);
+
+  const dismissForegroundAlert = useCallback(() => {
+    if (bannerTimerRef.current) {
+      clearTimeout(bannerTimerRef.current);
+      bannerTimerRef.current = null;
+    }
+    setForegroundAlert(null);
+  }, []);
+
+  const showForegroundAlert = useCallback((payload) => {
+    if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+    setForegroundAlert(payload);
+    bannerTimerRef.current = setTimeout(() => {
+      setForegroundAlert(null);
+    }, 6500);
+  }, []);
+
+  const registerPushDevice = useCallback(async () => {
+    return registerAuthenticatedDeviceForPush();
+  }, []);
+
+  const logoutAdmin = useCallback(async () => {
+    if (syncTimerRef.current) {
+      clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    dismissForegroundAlert();
+    await unregisterDeviceOnLogout();
+    setAuthToken('');
+  }, [dismissForegroundAlert]);
+
+  const refreshBookingById = useCallback(async (bookingId) => {
+    const cleanId = String(bookingId || '').trim();
+    if (!cleanId || !isRemoteToken(getAuthToken())) return null;
+    try {
+      const res = await api.getBookingById(cleanId);
+      if (res?.booking) {
+        setBookings((current) => {
+          const exists = current.some((b) => b.id === res.booking.id);
+          if (exists) {
+            return current.map((b) => (b.id === res.booking.id ? res.booking : b));
+          }
+          return [res.booking, ...current];
+        });
+        return res.booking;
+      }
+    } catch {
+      // ignore fetch error; caller falls back to existing list or bootstrap
+    }
+    return null;
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return undefined;
+
+    const tokenSub = Notifications.addPushTokenListener((event) => {
+      if (event?.data) {
+        handlePushTokenRefresh(event.data);
+      }
+    });
+
+    const receivedSub = Notifications.addNotificationReceivedListener((notification) => {
+      if (!getAuthToken()) return;
+      const payload = extractNotificationPayload(notification);
+      showForegroundAlert(payload);
+      syncWithBackend({ silent: true });
+      if (payload.bookingId) {
+        refreshBookingById(payload.bookingId);
+      }
+    });
+
+    const responseSub = Notifications.addNotificationResponseReceivedListener((response) => {
+      if (!getAuthToken()) return;
+      const payload = extractNotificationPayload(response);
+      syncWithBackend({ silent: true });
+      if (payload.bookingId) {
+        refreshBookingById(payload.bookingId);
+        navigateToBookingDetails(payload.bookingId, `tap:${payload.notificationId}`);
+      }
+    });
+
+    return () => {
+      tokenSub?.remove?.();
+      receivedSub?.remove?.();
+      responseSub?.remove?.();
+    };
+  }, [refreshBookingById, showForegroundAlert, syncWithBackend]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web' || !authReady || !getAuthToken()) return;
+    let active = true;
+    Notifications.getLastNotificationResponseAsync()
+      .then((response) => {
+        if (!active || !response) return;
+        const payload = extractNotificationPayload(response);
+        if (payload.bookingId) {
+          syncWithBackend({ silent: true });
+          refreshBookingById(payload.bookingId);
+          navigateToBookingDetails(payload.bookingId, `cold:${payload.notificationId}`);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [authReady, refreshBookingById, syncWithBackend]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState) => {
@@ -949,6 +1069,9 @@ export function AppProvider({ children }) {
       setNotifications((current) =>
         current.map((item) => (item.id === id ? { ...item, read: true } : item)),
       );
+      if (isRemoteToken(getAuthToken())) {
+        api.markNotificationRead(id).catch(() => {});
+      }
       scheduleAutoSync();
     },
     [scheduleAutoSync],
@@ -956,6 +1079,9 @@ export function AppProvider({ children }) {
 
   const markAllNotifications = useCallback(() => {
     setNotifications((current) => current.map((item) => ({ ...item, read: true })));
+    if (isRemoteToken(getAuthToken())) {
+      api.markAllNotificationsRead().catch(() => {});
+    }
     scheduleAutoSync();
   }, [scheduleAutoSync]);
 
@@ -1034,6 +1160,11 @@ export function AppProvider({ children }) {
       lastSyncedAt,
       serverUrl,
       authReady,
+      foregroundAlert,
+      dismissForegroundAlert,
+      registerPushDevice,
+      logoutAdmin,
+      refreshBookingById,
       syncWithBackend,
       updateServerUrl,
       hydrateFromBackend,
@@ -1079,6 +1210,11 @@ export function AppProvider({ children }) {
       lastSyncedAt,
       serverUrl,
       authReady,
+      foregroundAlert,
+      dismissForegroundAlert,
+      registerPushDevice,
+      logoutAdmin,
+      refreshBookingById,
       syncWithBackend,
       updateServerUrl,
       hydrateFromBackend,
