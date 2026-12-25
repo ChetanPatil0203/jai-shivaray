@@ -36,7 +36,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { api, getAuthToken, setAuthToken } from '../services/api';
 import { getOrCreateDeviceId } from '../services/pushNotifications';
-import { hasPendingBookingNavigation } from '../navigation/RootNavigator';
+import { hasPendingBookingNavigation } from '../navigation/navRef';
 import {
   LOCAL_OFFLINE_TOKEN,
   requestOfflineOtp,
@@ -109,6 +109,7 @@ export function SplashScreen({ navigation }) {
               numberOfLines={1}
               adjustsFontSizeToFit
               minimumFontScale={0.76}
+              maxFontSizeMultiplier={1.15}
             >
               Jai Shivaray
             </Text>
@@ -117,6 +118,7 @@ export function SplashScreen({ navigation }) {
               numberOfLines={1}
               adjustsFontSizeToFit
               minimumFontScale={0.76}
+              maxFontSizeMultiplier={1.15}
             >
               Kelivanam
             </Text>
@@ -129,6 +131,7 @@ export function SplashScreen({ navigation }) {
                   numberOfLines={1}
                   adjustsFontSizeToFit
                   minimumFontScale={0.8}
+                  maxFontSizeMultiplier={1.15}
                 >
                   Badminton Court
                 </Text>
@@ -222,10 +225,13 @@ function SaffronArrowButton({ title, onPress, loading, style }) {
 
 function AuthStadiumHero({ width, height, back = false, onBack }) {
   const isSmall = width < 365;
-  const heroHeight = Math.min(Math.max(height * 0.34, 230), 295);
-  const smashWidth = Math.min(width * 0.44, 194);
+  const isShort = height < 680;
+  const heroHeight = isShort
+    ? Math.min(Math.max(height * 0.3, 195), 245)
+    : Math.min(Math.max(height * 0.34, 230), 295);
+  const smashWidth = Math.min(width * 0.44, isShort ? 168 : 194);
   const smashHeight = Math.round(smashWidth * (200 / 210));
-  const shuttleSize = isSmall ? 64 : 82;
+  const shuttleSize = isSmall || isShort ? 62 : 82;
 
   return (
     <View style={[styles.authHero, { height: heroHeight }]}>
@@ -373,7 +379,7 @@ export function LoginScreen({ navigation }) {
     <SafeAreaView style={styles.authSafe} edges={['top']}>
       <KeyboardAvoidingView
         style={{ flex: 1, backgroundColor: '#F4F7FB' }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <ScrollView
           showsVerticalScrollIndicator={false}
@@ -385,9 +391,14 @@ export function LoginScreen({ navigation }) {
           <View style={styles.authLowerStage}>
             <View style={[styles.authCardOuter, { width: cardWidth }]}>
               <CardTopWave width={cardWidth} />
-              <View style={styles.authCardBody}>
-                <Text style={styles.cardHeading}>Welcome Back</Text>
-                <Text style={styles.cardHelper}>
+              <View style={[styles.authCardBody, width < 365 && { paddingHorizontal: 16 }]}>
+                <Text
+                  style={[styles.cardHeading, width < 365 && { fontSize: 23 }]}
+                  maxFontSizeMultiplier={1.15}
+                >
+                  Welcome Back
+                </Text>
+                <Text style={styles.cardHelper} maxFontSizeMultiplier={1.15}>
                   Sign in to manage your court bookings
                 </Text>
 
@@ -533,7 +544,7 @@ export function ForgotPasswordScreen({ navigation }) {
     <SafeAreaView style={styles.authSafe} edges={['top']}>
       <KeyboardAvoidingView
         style={{ flex: 1, backgroundColor: '#F4F7FB' }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <ScrollView
           showsVerticalScrollIndicator={false}

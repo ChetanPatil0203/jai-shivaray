@@ -1210,9 +1210,11 @@ export function BookingDetailsScreen({ route, navigation }) {
             <View style={styles.infoIcon}>
               <CalendarDays size={17} color={colors.red} />
             </View>
-            <View>
-              <Text style={styles.infoLabel}>Date</Text>
-              <Text style={styles.infoVal}>{formatDateDisplay(booking.date)} ({booking.date})</Text>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={styles.infoLabel} maxFontSizeMultiplier={1.15}>Date</Text>
+              <Text style={styles.infoVal} maxFontSizeMultiplier={1.15}>
+                {formatDateDisplay(booking.date)} ({booking.date})
+              </Text>
             </View>
           </View>
 
@@ -1220,11 +1222,11 @@ export function BookingDetailsScreen({ route, navigation }) {
             <View style={styles.infoIcon}>
               <Clock3 size={17} color={colors.red} />
             </View>
-            <View>
-              <Text style={styles.infoLabel}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={styles.infoLabel} maxFontSizeMultiplier={1.15}>
                 {getBookingDurationLabel(booking.time, '1 Hour')} Slot
               </Text>
-              <Text style={styles.infoVal}>{booking.time}</Text>
+              <Text style={styles.infoVal} maxFontSizeMultiplier={1.15}>{booking.time}</Text>
             </View>
           </View>
 
@@ -1232,9 +1234,9 @@ export function BookingDetailsScreen({ route, navigation }) {
             <View style={styles.infoIcon}>
               <MapPin size={17} color={colors.red} />
             </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.infoLabel}>Venue & Court</Text>
-              <Text style={styles.infoVal}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={styles.infoLabel} maxFontSizeMultiplier={1.15}>Venue & Court</Text>
+              <Text style={styles.infoVal} maxFontSizeMultiplier={1.15}>
                 {courtSettings.courtName} ({booking.court})
               </Text>
             </View>
@@ -1242,14 +1244,14 @@ export function BookingDetailsScreen({ route, navigation }) {
         </View>
 
         <View style={styles.fareStrip}>
-          <View>
-            <Text style={styles.fareLabel}>
+          <View style={{ flex: 1, paddingRight: 10 }}>
+            <Text style={styles.fareLabel} maxFontSizeMultiplier={1.15}>
               Court Fee ₹{booking.courtFee ?? booking.amount}
               {booking.addonsTotal > 0
                 ? ` + Add-ons ₹${booking.addonsTotal}`
                 : ` (${getBookingDurationLabel(booking.time, courtSettings.slotDuration)})`}
             </Text>
-            <Text style={styles.fareAmount}>₹{booking.amount}</Text>
+            <Text style={styles.fareAmount} maxFontSizeMultiplier={1.15}>₹{booking.amount}</Text>
           </View>
           <Badge value={booking.payment} />
         </View>
@@ -1587,7 +1589,7 @@ export function AddBookingScreen({ route, navigation }) {
         />
       }
     >
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         {error ? <ToastBanner message={error} tone="danger" onDismiss={() => setError('')} /> : null}
 
         {customers.length > 0 ? (
@@ -1711,6 +1713,10 @@ export function AddBookingScreen({ route, navigation }) {
                   ]}
                 >
                   <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.76}
+                    maxFontSizeMultiplier={1.12}
                     style={[
                       styles.slotChoiceTime,
                       disabled && { color: colors.subtle },
@@ -1720,6 +1726,10 @@ export function AddBookingScreen({ route, navigation }) {
                     {slot.displayTime}
                   </Text>
                   <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.78}
+                    maxFontSizeMultiplier={1.12}
                     style={[
                       styles.slotChoiceState,
                       slot.status === 'Booked' && { color: colors.red },

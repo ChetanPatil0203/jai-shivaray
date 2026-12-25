@@ -81,11 +81,14 @@ export function RedHeader({
   tone = 'red',
   children,
 }) {
+  const { width } = useWindowDimensions();
+  const isCompact = width < 365;
   const isNavy = tone === 'navy';
   return (
     <View
       style={[
         styles.redHeader,
+        isCompact && { paddingHorizontal: 12 },
         isNavy && styles.navyHeader,
         overlap && styles.redHeaderOverlap,
       ]}
@@ -100,22 +103,23 @@ export function RedHeader({
             <ArrowLeft size={20} color={colors.white} strokeWidth={2.4} />
           </Pressable>
         ) : null}
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1, minWidth: 0 }}>
           <Text
-            style={styles.headerTitle}
+            style={[styles.headerTitle, isCompact && { fontSize: 18 }]}
             numberOfLines={1}
             adjustsFontSizeToFit
-            minimumFontScale={0.82}
+            minimumFontScale={0.8}
+            maxFontSizeMultiplier={1.15}
           >
             {title}
           </Text>
           {subtitle ? (
-            <Text style={styles.headerSubtitle} numberOfLines={2}>
+            <Text style={styles.headerSubtitle} numberOfLines={2} maxFontSizeMultiplier={1.15}>
               {subtitle}
             </Text>
           ) : null}
         </View>
-        {action ? <View>{action}</View> : null}
+        {action ? <View style={{ flexShrink: 0 }}>{action}</View> : null}
       </View>
       {children}
     </View>
@@ -282,11 +286,16 @@ export function Button({
         <>
           {Icon ? <Icon size={small ? 15 : 18} color={palette.fg} strokeWidth={2.3} /> : null}
           <Text
-            maxFontSizeMultiplier={1.2}
+            maxFontSizeMultiplier={1.15}
             numberOfLines={1}
             adjustsFontSizeToFit
-            minimumFontScale={0.82}
-            style={[styles.buttonText, small && styles.buttonTextSmall, { color: palette.fg }, textStyle]}
+            minimumFontScale={0.78}
+            style={[
+              styles.buttonText,
+              small && styles.buttonTextSmall,
+              { color: palette.fg, flexShrink: 1 },
+              textStyle,
+            ]}
           >
             {title}
           </Text>
@@ -300,7 +309,7 @@ export function Input({ label, icon: Icon, error, rightElement, containerStyle, 
   const [focused, setFocused] = useState(false);
   return (
     <View style={[{ marginBottom: 14 }, containerStyle]}>
-      {label ? <Text style={styles.label}>{label}</Text> : null}
+      {label ? <Text style={styles.label} maxFontSizeMultiplier={1.15}>{label}</Text> : null}
       <View
         style={[
           styles.inputWrap,
@@ -311,6 +320,7 @@ export function Input({ label, icon: Icon, error, rightElement, containerStyle, 
       >
         {Icon ? <Icon size={18} color={focused ? colors.red : colors.muted} /> : null}
         <TextInput
+          maxFontSizeMultiplier={1.15}
           placeholderTextColor={colors.subtle}
           style={[styles.input, !editable && { color: colors.muted }]}
           editable={editable}
@@ -419,10 +429,12 @@ export function Badge({ value, style }) {
 export function SectionTitle({ title, rightLabel, onRightPress, style }) {
   return (
     <View style={[styles.sectionHead, style]}>
-      <Text style={styles.sectionTitle}>{title}</Text>
+      <Text style={[styles.sectionTitle, { flexShrink: 1 }]} numberOfLines={1} maxFontSizeMultiplier={1.15}>
+        {title}
+      </Text>
       {rightLabel ? (
         <Pressable onPress={onRightPress} hitSlop={8}>
-          <Text style={styles.sectionLink}>{rightLabel}</Text>
+          <Text style={styles.sectionLink} maxFontSizeMultiplier={1.15}>{rightLabel}</Text>
         </Pressable>
       ) : null}
     </View>
@@ -463,7 +475,10 @@ export function ToastBanner({ message, tone = 'success', onDismiss }) {
       ]}
     >
       <CheckCircle2 size={18} color={isSuccess ? colors.success : colors.danger} />
-      <Text style={[styles.toastText, { color: isSuccess ? colors.success : colors.danger }]}>
+      <Text
+        maxFontSizeMultiplier={1.15}
+        style={[styles.toastText, { color: isSuccess ? colors.success : colors.danger }]}
+      >
         {message}
       </Text>
     </Pressable>

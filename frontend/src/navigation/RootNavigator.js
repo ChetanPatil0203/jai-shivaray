@@ -1,12 +1,10 @@
 import React from 'react';
-import { Platform, Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { createNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CalendarClock, CalendarDays, CreditCard, Home, LayoutGrid } from 'lucide-react-native';
 import { useApp } from '../context/AppContext';
-import { getAuthToken } from '../services/api';
 import { colors } from '../theme';
 import { SplashScreen, LoginScreen, ForgotPasswordScreen } from '../screens/AuthScreens';
 import DashboardScreen from '../screens/DashboardScreen';
@@ -15,6 +13,7 @@ import { BlockSlotScreen, CalendarScreen, SlotsScreen } from '../screens/SlotScr
 import { PaymentDetailsScreen, PaymentsScreen } from '../screens/PaymentScreens';
 import { CustomerDetailsScreen, CustomersScreen, PassDetailsScreen } from '../screens/CustomerScreens';
 import {
+  ChangePasswordScreen,
   MoreScreen,
   NotificationsScreen,
   ProfileScreen,
@@ -24,64 +23,22 @@ import {
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
+const MoreStack = createNativeStackNavigator();
 
-export const navigationRef = createNavigationContainerRef();
-
-let pendingBookingNavId = null;
-const handledNotificationTapKeys = new Set();
-
-export function hasPendingBookingNavigation() {
-  return Boolean(pendingBookingNavId);
-}
-
-export function flushPendingBookingNavigation() {
-  if (!pendingBookingNavId || !navigationRef.isReady()) return;
-  if (!getAuthToken()) {
-    pendingBookingNavId = null;
-    return;
-  }
-  const currentRoute = navigationRef.getCurrentRoute();
-  if (currentRoute?.name === 'Splash' || currentRoute?.name === 'Login') {
-    return;
-  }
-  const targetId = pendingBookingNavId;
-  pendingBookingNavId = null;
-  if (currentRoute?.name === 'BookingDetails' && currentRoute?.params?.id === targetId) {
-    return;
-  }
-  navigationRef.navigate('BookingDetails', { id: targetId });
-}
-
-export function navigateToBookingDetails(bookingId, dedupeKey = null) {
-  const cleanId = String(bookingId || '').trim();
-  if (!cleanId) return false;
-  if (dedupeKey) {
-    if (handledNotificationTapKeys.has(dedupeKey)) return false;
-    handledNotificationTapKeys.add(dedupeKey);
-  }
-  if (!getAuthToken()) {
-    return false;
-  }
-  if (!navigationRef.isReady()) {
-    pendingBookingNavId = cleanId;
-    return true;
-  }
-  const currentRoute = navigationRef.getCurrentRoute();
-  if (currentRoute?.name === 'Splash') {
-    pendingBookingNavId = cleanId;
-    return true;
-  }
-  if (currentRoute?.name === 'Login') {
-    return false;
-  }
-  if (currentRoute?.name === 'BookingDetails' && currentRoute?.params?.id === cleanId) {
-    return false;
-  }
-  navigationRef.navigate('BookingDetails', { id: cleanId });
-  return true;
+function MoreStackScreen() {
+  return (
+    <MoreStack.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }}>
+      <MoreStack.Screen name="MoreHome" component={MoreScreen} />
+      <MoreStack.Screen name="Profile" component={ProfileScreen} />
+      <MoreStack.Screen name="ChangePassword" component={ChangePasswordScreen} />
+      <MoreStack.Screen name="Reports" component={ReportsScreen} />
+    </MoreStack.Navigator>
+  );
 }
 
 function CustomTabBar({ state, descriptors, navigation, unreadCount, bottomPad }) {
+  const { width } = useWindowDimensions();
+  const isCompact = width < 360;
   const icons = {
     Home,
     Bookings: CalendarDays,
@@ -98,10 +55,10 @@ function CustomTabBar({ state, descriptors, navigation, unreadCount, bottomPad }
         backgroundColor: colors.white,
         borderTopWidth: 1,
         borderTopColor: colors.border,
-        paddingHorizontal: 10,
+        paddingHorizontal: isCompact ? 6 : 10,
         paddingTop: 7,
         paddingBottom: bottomPad,
-        gap: 4,
+        gap: isCompact ? 2 : 4,
         ...Platform.select({
           ios: {
             shadowColor: colors.navy,
@@ -148,8 +105,8 @@ function CustomTabBar({ state, descriptors, navigation, unreadCount, bottomPad }
                 flex: 1,
                 alignItems: 'center',
                 justifyContent: 'center',
-                paddingVertical: 8,
-                paddingHorizontal: 4,
+                paddingVertical: isCompact ? 7 : 8,
+                paddingHorizontal: isCompact ? 2 : 4,
                 borderRadius: 14,
                 backgroundColor: focused ? colors.red : 'transparent',
                 opacity: pressed ? 0.85 : 1,
@@ -179,7 +136,7 @@ function CustomTabBar({ state, descriptors, navigation, unreadCount, bottomPad }
               maxFontSizeMultiplier={1.12}
               style={{
                 color: tint,
-                fontSize: 10.5,
+                fontSize: isCompact ? 9.5 : 10.5,
                 fontWeight: focused ? '800' : '600',
                 marginTop: 3,
               }}
@@ -210,7 +167,7 @@ function Tabs() {
       <Tab.Screen name="Bookings" component={BookingsScreen} />
       <Tab.Screen name="Slots" component={SlotsScreen} />
       <Tab.Screen name="Payments" component={PaymentsScreen} />
-      <Tab.Screen name="More" component={MoreScreen} />
+      <Tab.Screen name="More" component={MoreStackScreen} />
     </Tab.Navigator>
   );
 }
@@ -231,8 +188,6 @@ export default function RootNavigator() {
       <Stack.Screen name="CustomerDetails" component={CustomerDetailsScreen} />
       <Stack.Screen name="PassDetails" component={PassDetailsScreen} />
       <Stack.Screen name="Notifications" component={NotificationsScreen} />
-      <Stack.Screen name="Reports" component={ReportsScreen} />
-      <Stack.Screen name="Profile" component={ProfileScreen} />
       <Stack.Screen name="Settings" component={SettingsScreen} />
     </Stack.Navigator>
   );

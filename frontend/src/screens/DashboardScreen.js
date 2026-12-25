@@ -293,7 +293,7 @@ export default function DashboardScreen({ navigation }) {
             {/* Admin Greeting + Date Row */}
             <View style={styles.greetingRow}>
               <Pressable
-                onPress={() => navigation.navigate('Profile')}
+                onPress={() => navigation.navigate('More', { screen: 'Profile', initial: false })}
                 style={({ pressed }) => [
                   styles.avatarBtn,
                   isSmallPhone && { width: 40, height: 40, borderRadius: 20 },
@@ -340,7 +340,7 @@ export default function DashboardScreen({ navigation }) {
         >
           {/* Floating Today's Revenue Card */}
           <Pressable
-            onPress={() => navigation.navigate('Reports')}
+            onPress={() => navigation.navigate('More', { screen: 'Reports', initial: false })}
             style={({ pressed }) => [
               styles.revenueCard,
               isSmallPhone && { padding: 14 },

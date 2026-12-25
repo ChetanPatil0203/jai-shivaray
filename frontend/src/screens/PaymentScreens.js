@@ -1190,8 +1190,8 @@ export function PaymentDetailsScreen({ route, navigation }) {
             ['Payment Status', payment.payment],
           ].map(([label, val]) => (
             <View key={label} style={styles.breakdownRow}>
-              <Text style={styles.breakdownLabel}>{label}</Text>
-              <Text style={styles.breakdownValue}>{val}</Text>
+              <Text style={styles.breakdownLabel} maxFontSizeMultiplier={1.15}>{label}</Text>
+              <Text style={styles.breakdownValue} maxFontSizeMultiplier={1.15}>{val}</Text>
             </View>
           ))}
         </View>
@@ -1212,10 +1212,20 @@ export function PaymentDetailsScreen({ route, navigation }) {
               style={[styles.methodChoice, active && styles.methodChoiceActive]}
             >
               <Icon size={24} color={active ? '#FFFFFF' : PALETTE.red} />
-              <Text style={[styles.methodChoiceTitle, active && { color: '#FFFFFF' }]}>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
+                maxFontSizeMultiplier={1.15}
+                style={[styles.methodChoiceTitle, active && { color: '#FFFFFF' }]}
+              >
                 {label}
               </Text>
-              <Text style={[styles.methodChoiceSub, active && { color: '#FFE0E2' }]}>
+              <Text
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.15}
+                style={[styles.methodChoiceSub, active && { color: '#FFE0E2' }]}
+              >
                 {sub}
               </Text>
             </Pressable>
@@ -1850,9 +1860,9 @@ const styles = StyleSheet.create({
   receiptSub: { color: PALETTE.muted, fontSize: 12, fontWeight: '600', marginTop: 2 },
 
   breakdown: { width: '100%', gap: 12 },
-  breakdownRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  breakdownRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
   breakdownLabel: { color: PALETTE.muted, fontSize: 13 },
-  breakdownValue: { color: PALETTE.navy, fontSize: 13, fontWeight: '800' },
+  breakdownValue: { color: PALETTE.navy, fontSize: 13, fontWeight: '800', flex: 1, textAlign: 'right' },
 
   sectionHeading: { color: PALETTE.navy, fontSize: 15, fontWeight: '800', marginTop: 20, marginBottom: 10 },
   methodRow: { flexDirection: 'row', gap: 10 },

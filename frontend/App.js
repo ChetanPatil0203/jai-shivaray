@@ -5,11 +5,12 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BellRing, ChevronRight, X } from 'lucide-react-native';
 import { AppProvider, useApp } from './src/context/AppContext';
-import RootNavigator, {
+import RootNavigator from './src/navigation/RootNavigator';
+import {
   flushPendingBookingNavigation,
   navigateToBookingDetails,
   navigationRef,
-} from './src/navigation/RootNavigator';
+} from './src/navigation/navRef';
 import { colors } from './src/theme';
 
 function ForegroundNotificationBanner() {

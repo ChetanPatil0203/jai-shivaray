@@ -1,18 +1,33 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
+  Animated,
+  Easing,
   Modal,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   Share,
   StyleSheet,
   Switch,
   Text,
+  TextInput,
   useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import Svg, {
+  Circle as SvgCircle,
+  Defs,
+  G as SvgG,
+  Line as SvgLine,
+  LinearGradient as SvgLinearGradient,
+  Path as SvgPath,
+  Stop as SvgStop,
+} from 'react-native-svg';
 import {
+  ArrowLeft,
   ArrowRight,
   ArrowUpRight,
   Banknote,
@@ -25,25 +40,36 @@ import {
   Clock3,
   Crown,
   Download,
+  Edit3,
+  Eye,
+  EyeOff,
   FileBarChart,
+  FileSpreadsheet,
   HelpCircle,
   IndianRupee,
   Info,
   KeyRound,
   LayoutGrid,
+  LockKeyhole,
   LogOut,
+  Mail,
   MessageSquare,
+  Phone,
   Plus,
   QrCode,
   Receipt,
   ShieldCheck,
   SlidersHorizontal,
   Trash2,
+  TrendingDown,
+  TrendingUp,
   UserRound,
   UsersRound,
+  Wallet,
   WalletCards,
   XCircle,
 } from 'lucide-react-native';
+import appJson from '../../app.json';
 import { HeroShuttleBadge, HeroSmashRight } from '../components/SplashArtwork';
 import {
   Badge,
@@ -52,19 +78,49 @@ import {
   Chip,
   EmptyState,
   Input,
-  ProgressBar,
   RedHeader,
-  RevenueBarChart,
   SafeImage,
   Screen,
   ToastBanner,
 } from '../components/ui';
 import { useApp } from '../context/AppContext';
+import { navigationRef } from '../navigation/navRef';
 import { api, getAuthToken, setAuthToken } from '../services/api';
 import { changeOfflinePassword, isRemoteToken } from '../services/localStore';
-import { computeBookingAnalytics } from '../utils/analytics';
-import { formatDateDisplay, toDateKey } from '../utils/dates';
+import { toDateKey } from '../utils/dates';
 import { colors, shadow } from '../theme';
+
+const APP_VERSION = appJson?.expo?.version || '1.0.1';
+const USE_NATIVE_DRIVER = Platform.OS !== 'web';
+
+const resetToLoginScreen = (navigation) => {
+  if (navigationRef.isReady()) {
+    navigationRef.reset({ index: 0, routes: [{ name: 'Login' }] });
+    return;
+  }
+  const rootNav = navigation?.getParent()?.getParent() || navigation?.getParent() || navigation;
+  rootNav?.reset({ index: 0, routes: [{ name: 'Login' }] });
+};
+
+const MenuItem = ({ icon: Icon, label, subtitle, onPress, color = colors.red, last = false }) => (
+  <Pressable
+    onPress={onPress}
+    style={({ pressed }) => [
+      styles.menuItem,
+      last && { borderBottomWidth: 0 },
+      pressed && { opacity: 0.85 },
+    ]}
+  >
+    <View style={[styles.menuIcon, { backgroundColor: `${color}18` }]}>
+      <Icon size={19} color={color} strokeWidth={2.2} />
+    </View>
+    <View style={{ flex: 1 }}>
+      <Text style={styles.menuLabel}>{label}</Text>
+      {subtitle ? <Text style={styles.menuSub}>{subtitle}</Text> : null}
+    </View>
+    <ChevronRight size={18} color={colors.subtle} />
+  </Pressable>
+);
 
 const MoreMenuRowCard = ({
   icon: Icon,
@@ -114,6 +170,7 @@ export function MoreScreen({ navigation }) {
     notifications,
     memberships,
     customers,
+    logoutAdmin,
   } = useApp();
   const unread = notifications.filter((n) => !n.read).length;
   const activePassesCount = memberships.filter((m) => m.status === 'Active').length;
@@ -204,16 +261,30 @@ export function MoreScreen({ navigation }) {
                 {adminProfile.initials}
               </Text>
             </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.adminName} maxFontSizeMultiplier={1.15}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text
+                style={styles.adminName}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.82}
+                maxFontSizeMultiplier={1.15}
+              >
                 {adminProfile.name}
               </Text>
-              <Text style={styles.adminRole} maxFontSizeMultiplier={1.15}>
+              <Text
+                style={styles.adminRole}
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.15}
+              >
                 {adminProfile.role} · {adminProfile.phone}
               </Text>
               <View style={styles.adminCourtRow}>
                 <Crown size={12} color={colors.saffron} strokeWidth={2.4} />
-                <Text style={styles.adminCourt} maxFontSizeMultiplier={1.15}>
+                <Text
+                  style={[styles.adminCourt, { flexShrink: 1 }]}
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={1.15}
+                >
                   {courtSettings.courtName}
                 </Text>
               </View>
@@ -337,7 +408,7 @@ export function MoreScreen({ navigation }) {
             variant="danger"
             onPress={async () => {
               await logoutAdmin();
-              navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
+              resetToLoginScreen(navigation);
             }}
             style={{ marginTop: 20 }}
           />
@@ -526,105 +597,266 @@ export function NotificationsScreen({ navigation }) {
   );
 }
 
+const getPrevMonthPrefix = (todayKey) => {
+  const [y, m] = String(todayKey || '').split('-').map(Number);
+  if (!y || !m) return '';
+  const prevYear = m === 1 ? y - 1 : y;
+  const prevMonth = m === 1 ? 12 : m - 1;
+  return `${prevYear}-${String(prevMonth).padStart(2, '0')}`;
+};
+
+const formatSignedCurrency = (value) => {
+  const num = Number(value || 0);
+  const abs = Math.abs(num).toLocaleString('en-IN');
+  return num < 0 ? `-₹${abs}` : `₹${abs}`;
+};
+
 export function ReportsScreen({ navigation }) {
-  const { bookings, expenses, courtSettings, createExpense, deleteExpense } = useApp();
-  const [period, setPeriod] = useState('Weekly');
-  const [expenseModal, setExpenseModal] = useState(false);
-  const [expTitle, setExpTitle] = useState('');
-  const [expCategory, setExpCategory] = useState('Shuttlecocks');
-  const [expAmount, setExpAmount] = useState('');
-  const [expNote, setExpNote] = useState('');
-  const [savingExp, setSavingExp] = useState(false);
+  const { width } = useWindowDimensions();
+  const isCompact = width < 375;
+  const horizontalPad = width < 365 ? 12 : 16;
+  const tabletMaxWidth = width >= 640 ? 640 : undefined;
+
+  const { bookings, expenses, courtSettings, syncWithBackend, syncing } = useApp();
+  const [period, setPeriod] = useState('Daily');
+  const [refreshing, setRefreshing] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
 
+  const contentFade = useRef(new Animated.Value(0)).current;
+  const contentY = useRef(new Animated.Value(10)).current;
+
+  useEffect(() => {
+    Animated.parallel([
+      Animated.timing(contentFade, {
+        toValue: 1,
+        duration: 240,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: USE_NATIVE_DRIVER,
+      }),
+      Animated.timing(contentY, {
+        toValue: 0,
+        duration: 240,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: USE_NATIVE_DRIVER,
+      }),
+    ]).start();
+  }, [contentFade, contentY]);
+
+  useEffect(() => {
+    contentFade.setValue(0.7);
+    Animated.timing(contentFade, {
+      toValue: 1,
+      duration: 200,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: USE_NATIVE_DRIVER,
+    }).start();
+  }, [period, contentFade]);
+
   const todayKey = toDateKey(0);
-  const analytics = useMemo(() => computeBookingAnalytics(bookings, expenses), [bookings, expenses]);
-  const todayPaid = analytics.todayRevenue;
-  const weeklyPaid = analytics.weeklyRevenue;
-  const monthlyPaid = analytics.monthlyRevenue;
-  const cashTotal = analytics.cashTotal;
-  const onlineTotal = analytics.onlineTotal;
-  const pendingTotal = analytics.pendingTotal;
+  const yesterdayKey = toDateKey(-1);
+  const weekStartKey = toDateKey(-6);
+  const prevWeekEndKey = toDateKey(-7);
+  const prevWeekStartKey = toDateKey(-13);
+  const monthPrefix = todayKey.slice(0, 7);
+  const prevMonthPrefix = getPrevMonthPrefix(todayKey);
 
-  const totalBookings = bookings.length;
-  const confirmedPct = Math.round(
-    (bookings.filter((b) => b.status === 'Confirmed').length / Math.max(totalBookings, 1)) * 100,
-  );
-  const pendingPct = Math.round(
-    (bookings.filter((b) => b.status === 'Pending').length / Math.max(totalBookings, 1)) * 100,
-  );
-  const cancelledPct = Math.max(0, 100 - confirmedPct - pendingPct);
+  const reportData = useMemo(() => {
+    const inPeriod = (dateStr, mode, usePrevious = false) => {
+      const d = String(dateStr || '');
+      if (mode === 'Daily') {
+        return d === (usePrevious ? yesterdayKey : todayKey);
+      }
+      if (mode === 'Weekly') {
+        const start = usePrevious ? prevWeekStartKey : weekStartKey;
+        const end = usePrevious ? prevWeekEndKey : todayKey;
+        return d >= start && d <= end;
+      }
+      const prefix = usePrevious ? prevMonthPrefix : monthPrefix;
+      return Boolean(prefix) && d.startsWith(prefix);
+    };
 
-  const whatsappCount = bookings.filter((b) => b.source === 'WhatsApp').length;
-  const manualCount = bookings.filter((b) => b.source === 'Manual').length;
+    const activeBookings = bookings.filter((b) => b.status !== 'Cancelled');
+    const periodBookings = activeBookings.filter((b) => inPeriod(b.date, period, false));
+    const prevBookings = activeBookings.filter((b) => inPeriod(b.date, period, true));
 
-  const todayCash = bookings
-    .filter((b) => b.date === todayKey && b.payment === 'Paid' && b.method === 'Cash' && b.status !== 'Cancelled')
-    .reduce((sum, b) => sum + b.amount, 0);
-  const todayOnline = bookings
-    .filter((b) => b.date === todayKey && b.payment === 'Paid' && b.method === 'Online / QR' && b.status !== 'Cancelled')
-    .reduce((sum, b) => sum + b.amount, 0);
-  const todayPending = bookings
-    .filter((b) => b.date === todayKey && b.payment === 'Unpaid' && b.status !== 'Cancelled')
-    .reduce((sum, b) => sum + b.amount, 0);
+    const periodExpenses = expenses.filter((e) => inPeriod(e.date, period, false));
+    const prevExpensesList = expenses.filter((e) => inPeriod(e.date, period, true));
 
-  const periodStats = {
-    Daily: {
-      revenue: todayPaid,
-      growth: 'Today (Live)',
-      cash: todayCash,
-      online: todayOnline,
-      pending: todayPending,
-      count: bookings.filter((b) => b.date === todayKey && b.status !== 'Cancelled').length,
-      series: analytics.dailySeries,
-    },
-    Weekly: {
-      revenue: weeklyPaid,
-      growth: 'Last 7 Days',
-      cash: cashTotal,
-      online: onlineTotal,
-      pending: pendingTotal,
-      count: bookings.filter((b) => b.status !== 'Cancelled').length,
-      series: analytics.weeklySeries,
-    },
-    Monthly: {
-      revenue: monthlyPaid,
-      growth: 'This Month',
-      cash: cashTotal,
-      online: onlineTotal,
-      pending: pendingTotal,
-      count: bookings.filter((b) => b.status !== 'Cancelled').length,
-      series: analytics.monthlySeries,
-    },
-  }[period];
+    const summarizeBookings = (list) => {
+      const paidList = list.filter((b) => b.payment === 'Paid');
+      const unpaidList = list.filter((b) => b.payment !== 'Paid');
+      const cash = paidList
+        .filter((b) => (b.method || 'Cash') === 'Cash')
+        .reduce((sum, b) => sum + Number(b.amount || 0), 0);
+      const online = paidList
+        .filter((b) => b.method && b.method !== 'Cash')
+        .reduce((sum, b) => sum + Number(b.amount || 0), 0);
+      const revenue = cash + online;
+      const pendingAmount = unpaidList.reduce((sum, b) => sum + Number(b.amount || 0), 0);
+      return {
+        totalBookings: list.length,
+        revenue,
+        cash,
+        online,
+        pendingAmount,
+        pendingCount: unpaidList.length,
+      };
+    };
+
+    const current = summarizeBookings(periodBookings);
+    const previous = summarizeBookings(prevBookings);
+
+    const totalExpenses = periodExpenses.reduce((sum, e) => sum + Number(e.amount || 0), 0);
+    const prevExpenses = prevExpensesList.reduce((sum, e) => sum + Number(e.amount || 0), 0);
+
+    const netProfit = current.revenue - totalExpenses;
+    const prevProfit = previous.revenue - prevExpenses;
+
+    const calcTrend = (currVal, prevVal, emptyLabel) => {
+      if (prevVal > 0) {
+        const pct = Math.round(((currVal - prevVal) / prevVal) * 100);
+        return {
+          hasDelta: true,
+          pct,
+          text: `${pct >= 0 ? '+' : ''}${pct}%`,
+          sub: period === 'Daily' ? 'vs yesterday' : period === 'Weekly' ? 'vs prev 7d' : 'vs last month',
+          isUp: pct >= 0,
+        };
+      }
+      if (prevVal === 0 && currVal === 0) {
+        return {
+          hasDelta: true,
+          pct: 0,
+          text: '0%',
+          sub: period === 'Daily' ? 'vs yesterday' : period === 'Weekly' ? 'vs prev 7d' : 'vs last month',
+          isUp: true,
+        };
+      }
+      return {
+        hasDelta: false,
+        pct: null,
+        text: emptyLabel,
+        sub: period === 'Daily' ? 'Today' : period === 'Weekly' ? 'Last 7 days' : 'This month',
+        isUp: currVal >= 0,
+      };
+    };
+
+    const dateRangeLabel =
+      period === 'Daily'
+        ? todayKey
+        : period === 'Weekly'
+          ? `${weekStartKey} to ${todayKey}`
+          : monthPrefix;
+
+    return {
+      periodBookings,
+      periodExpenses,
+      dateRangeLabel,
+      totalBookings: current.totalBookings,
+      totalRevenue: current.revenue,
+      totalExpenses,
+      netProfit,
+      cashCollection: current.cash,
+      onlineCollection: current.online,
+      pendingAmount: current.pendingAmount,
+      pendingCount: current.pendingCount,
+      revTrend: calcTrend(current.revenue, previous.revenue, 'Active'),
+      expTrend: calcTrend(totalExpenses, prevExpenses, 'Logged'),
+      profitTrend:
+        prevProfit !== 0
+          ? calcTrend(netProfit, prevProfit, 'Net')
+          : current.revenue > 0
+            ? {
+                hasDelta: true,
+                pct: Math.round((netProfit / current.revenue) * 100),
+                text: `${Math.round((netProfit / current.revenue) * 100)}%`,
+                sub: 'margin',
+                isUp: netProfit >= 0,
+              }
+            : calcTrend(netProfit, 0, 'Net'),
+    };
+  }, [
+    bookings,
+    expenses,
+    period,
+    todayKey,
+    yesterdayKey,
+    weekStartKey,
+    prevWeekStartKey,
+    prevWeekEndKey,
+    monthPrefix,
+    prevMonthPrefix,
+  ]);
+
+  const handleBack = () => {
+    if (navigation.canGoBack()) {
+      navigation.goBack();
+    } else {
+      navigation.navigate('MoreHome');
+    }
+  };
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    setError('');
+    try {
+      const res = await syncWithBackend({ silent: true });
+      if (res && res.ok === false && res.error) {
+        setError(res.error);
+      }
+    } catch {
+      setError('Could not refresh records from server.');
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const handleExportCsv = async () => {
+    if (exporting) return;
+    setExporting(true);
+    setError('');
+    setFeedback('');
+
     const escapeCsv = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
     const rows = [
-      ['Type', 'ID', 'Date', 'Slot / Category', 'Party / Title', 'Status', 'Method', 'Amount (INR)'],
-      ...bookings.map((b) => [
+      ['Report Summary', `${courtSettings.courtName || 'Jai Shivaray Kelivanam'} (${period})`],
+      ['Period Range', reportData.dateRangeLabel],
+      ['Total Revenue (INR)', reportData.totalRevenue],
+      ['Total Expenses (INR)', reportData.totalExpenses],
+      ['Net Profit (INR)', reportData.netProfit],
+      ['Total Bookings', reportData.totalBookings],
+      ['Cash Collection (INR)', reportData.cashCollection],
+      ['Online / QR Collection (INR)', reportData.onlineCollection],
+      ['Pending Payments (INR)', reportData.pendingAmount],
+      ['Pending Bookings Count', reportData.pendingCount],
+      [],
+      ['Record Type', 'ID', 'Date', 'Slot / Category', 'Customer / Title', 'Status', 'Payment Method', 'Amount (INR)'],
+      ...reportData.periodBookings.map((b) => [
         'Booking',
         b.id,
         b.date,
         b.time,
         b.customer,
         `${b.status} / ${b.payment}`,
-        b.method || '-',
-        b.amount,
+        b.payment === 'Paid' ? b.method || 'Cash' : 'Pending',
+        Number(b.amount || 0),
       ]),
-      ...expenses.map((e) => [
+      ...reportData.periodExpenses.map((e) => [
         'Expense',
         e.id,
         e.date,
-        e.category,
+        e.category || 'Court Expense',
         e.title,
         'Recorded',
         'Outflow',
-        -Math.abs(e.amount),
+        -Math.abs(Number(e.amount || 0)),
       ]),
     ];
+
     const csv = rows.map((r) => r.map(escapeCsv).join(',')).join('\n');
+    const filename = `jsk-${period.toLowerCase()}-report-${todayKey}.csv`;
 
     try {
       if (Platform.OS === 'web' && typeof document !== 'undefined') {
@@ -632,520 +864,1012 @@ export function ReportsScreen({ navigation }) {
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
-        link.setAttribute('download', `jsk-badminton-ledger-${todayKey}.csv`);
+        link.setAttribute('download', filename);
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
         URL.revokeObjectURL(url);
-        setFeedback('Ledger CSV downloaded!');
+        setFeedback(`${period} report CSV downloaded.`);
         return;
       }
       await Share.share({
-        title: `${courtSettings.shortName} Ledger (${todayKey})`,
+        title: `${courtSettings.shortName || 'Jai Shivaray'} ${period} Report`,
         message: csv,
       });
+      setFeedback(`${period} report CSV prepared for sharing.`);
     } catch {
-      setFeedback('Could not export CSV.');
+      setError('Could not export report CSV. Please try again.');
+    } finally {
+      setExporting(false);
     }
-  };
-
-  const handleSaveExpense = async () => {
-    const parsed = Number(expAmount);
-    if (!expTitle.trim() || Number.isNaN(parsed) || parsed <= 0) {
-      setError('Enter expense title and a positive amount.');
-      return;
-    }
-    setError('');
-    setSavingExp(true);
-    const res = await createExpense({
-      title: expTitle.trim(),
-      category: expCategory,
-      amount: parsed,
-      date: todayKey,
-      note: expNote.trim(),
-    });
-    setSavingExp(false);
-    if (res?.error) {
-      setError(res.error);
-      return;
-    }
-    setExpenseModal(false);
-    setExpTitle('');
-    setExpAmount('');
-    setExpNote('');
-    setFeedback(`Logged expense: ₹${parsed.toLocaleString('en-IN')}.`);
   };
 
   return (
-    <Screen
-      topColor={colors.red}
-      edges={['top', 'bottom']}
-      header={
-        <RedHeader
-          title="Reports & Analytics"
-          subtitle="Jai Shivaray Kelivanam · Revenue, Expenses & Profit"
-          back
-          navigation={navigation}
-          action={
-            <Pressable onPress={handleExportCsv} style={styles.markAllBtn}>
-              <Text style={styles.markAllText}>Export CSV</Text>
-            </Pressable>
-          }
-        />
-      }
-    >
-      <ToastBanner message={feedback} onDismiss={() => setFeedback('')} />
-      {error ? <ToastBanner message={error} tone="danger" onDismiss={() => setError('')} /> : null}
+    <SafeAreaView style={styles.profileSafe} edges={['top']}>
+      {/* Compact Navy Blue Header matching App Design System */}
+      <View style={styles.profileHeader}>
+        <ProfileHeaderArtwork compact={isCompact} />
 
-      <View style={styles.periodRow}>
-        {['Daily', 'Weekly', 'Monthly'].map((p) => (
-          <Chip
-            key={p}
-            label={p}
-            active={period === p}
-            onPress={() => setPeriod(p)}
-            style={{ flex: 1, justifyContent: 'center' }}
-          />
-        ))}
-      </View>
-
-      {/* Rich Dark-Red Revenue Chart Card */}
-      <View style={styles.reportHero}>
-        <View style={styles.reportHeroHead}>
-          <View>
-            <Text style={styles.reportHeroEyebrow}>{period.toUpperCase()} REVENUE</Text>
-            <Text style={styles.reportHeroAmount}>
-              ₹{periodStats.revenue.toLocaleString('en-IN')}
-            </Text>
-            <View style={styles.growthBadge}>
-              <ArrowUpRight size={13} color={colors.success} strokeWidth={2.8} />
-              <Text style={styles.growthBadgeText}>{periodStats.growth}</Text>
-            </View>
-          </View>
-          <View style={styles.reportHeroIcon}>
-            <WalletCards size={24} color={colors.white} />
-          </View>
-        </View>
-
-        <View style={styles.chartBox}>
-          <RevenueBarChart
-            data={periodStats.series}
-            dark
-            formatValue={(v) => (v >= 1000 ? `₹${(v / 1000).toFixed(1)}k` : `₹${v}`)}
-          />
-        </View>
-      </View>
-
-      {/* Daily / Weekly / Monthly Comparison Strip */}
-      <View style={styles.revTriplet}>
-        <Card style={styles.revMini}>
-          <Text style={styles.revMiniLbl} maxFontSizeMultiplier={1.15}>Month Rev</Text>
-          <Text style={styles.revMiniVal} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
-            ₹{monthlyPaid.toLocaleString('en-IN')}
-          </Text>
-        </Card>
-        <Card style={styles.revMini}>
-          <Text style={styles.revMiniLbl} maxFontSizeMultiplier={1.15}>Expenses</Text>
-          <Text style={[styles.revMiniVal, { color: colors.danger }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
-            ₹{analytics.monthlyExpenses.toLocaleString('en-IN')}
-          </Text>
-        </Card>
-        <Card style={styles.revMini}>
-          <Text style={styles.revMiniLbl} maxFontSizeMultiplier={1.15}>Net Profit</Text>
-          <Text
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            minimumFontScale={0.75}
-            style={[
-              styles.revMiniVal,
-              { color: analytics.netProfit >= 0 ? colors.success : colors.danger },
+        <View style={[styles.profileHeaderRow, { paddingHorizontal: horizontalPad }]}>
+          <Pressable
+            onPress={handleBack}
+            style={({ pressed }) => [
+              styles.profileBackBtn,
+              isCompact && { width: 38, height: 38, borderRadius: 11 },
+              pressed && { opacity: 0.85, transform: [{ scale: 0.96 }] },
             ]}
+            accessibilityLabel="Go back"
+            hitSlop={6}
           >
-            ₹{analytics.netProfit.toLocaleString('en-IN')}
-          </Text>
-        </Card>
-      </View>
+            <ArrowLeft size={isCompact ? 18 : 20} color="#FFFFFF" strokeWidth={2.5} />
+          </Pressable>
 
-      {/* 4 Breakdown Stat Cards */}
-      <View style={styles.reportGrid}>
-        <Card style={styles.reportStat}>
-          <View style={[styles.statIconWrap, { backgroundColor: colors.lightRed }]}>
-            <CalendarDays size={18} color={colors.red} />
-          </View>
-          <Text style={styles.reportVal} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.76}>
-            {periodStats.count}
-          </Text>
-          <Text style={styles.reportLbl} maxFontSizeMultiplier={1.15}>{period} Bookings</Text>
-        </Card>
-
-        <Card style={styles.reportStat}>
-          <View style={[styles.statIconWrap, { backgroundColor: colors.successSoft }]}>
-            <Banknote size={18} color={colors.success} />
-          </View>
-          <Text style={styles.reportVal} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.76}>
-            ₹{periodStats.cash.toLocaleString('en-IN')}
-          </Text>
-          <Text style={styles.reportLbl} maxFontSizeMultiplier={1.15}>Cash Collection</Text>
-        </Card>
-
-        <Card style={styles.reportStat}>
-          <View style={[styles.statIconWrap, { backgroundColor: colors.lightRed }]}>
-            <QrCode size={18} color={colors.red} />
-          </View>
-          <Text style={styles.reportVal} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.76}>
-            ₹{periodStats.online.toLocaleString('en-IN')}
-          </Text>
-          <Text style={styles.reportLbl} maxFontSizeMultiplier={1.15}>Online / QR Collection</Text>
-        </Card>
-
-        <Card style={styles.reportStat}>
-          <View style={[styles.statIconWrap, { backgroundColor: colors.warningSoft }]}>
-            <CircleDollarSign size={18} color="#B45309" />
-          </View>
-          <Text style={styles.reportVal} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.76}>
-            ₹{periodStats.pending.toLocaleString('en-IN')}
-          </Text>
-          <Text style={styles.reportLbl} maxFontSizeMultiplier={1.15}>Pending Payments</Text>
-        </Card>
-      </View>
-
-      {/* Booking Analytics */}
-      <Text style={styles.sectionTitle}>Booking Analytics</Text>
-      <Card style={{ gap: 14 }}>
-        {[
-          { label: 'Confirmed Bookings', value: confirmedPct, color: colors.success },
-          { label: 'Pending Confirmation', value: pendingPct, color: colors.warning },
-          { label: 'Cancelled Bookings', value: cancelledPct, color: colors.danger },
-        ].map((item) => (
-          <View key={item.label} style={{ gap: 6 }}>
-            <View style={styles.progressHead}>
-              <Text style={styles.progressLabel}>{item.label}</Text>
-              <Text style={styles.progressValue}>{item.value}%</Text>
-            </View>
-            <ProgressBar percent={item.value} color={item.color} height={8} />
-          </View>
-        ))}
-
-        <View style={styles.sourceSplit}>
-          <Text style={styles.sourceTitle}>Booking Source Mix</Text>
-          <View style={styles.sourceBadges}>
-            <Badge value={`WhatsApp (${whatsappCount})`} />
-            <Badge value={`Manual (${manualCount})`} />
+          <View style={styles.profileHeaderTitles}>
+            <Text
+              style={[styles.profileHeaderTitle, isCompact && { fontSize: 19 }]}
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.15}
+            >
+              Reports & Analytics
+            </Text>
+            <Text
+              style={[styles.profileHeaderSub, isCompact && { fontSize: 12 }]}
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.15}
+            >
+              {courtSettings.shortName || 'Jai Shivaray Kelivanam'}
+            </Text>
           </View>
         </View>
-      </Card>
 
-      {/* Popular Hours */}
-      <Text style={styles.sectionTitle}>Peak Court Hours</Text>
-      <Card style={{ gap: 12 }}>
-        {analytics.popularSlots.length ? (
-          analytics.popularSlots.map((slot) => (
-            <View key={slot.time} style={{ gap: 5 }}>
-              <View style={styles.progressHead}>
-                <Text style={styles.progressLabel}>{slot.time}</Text>
-                <Text style={styles.progressValue}>{slot.bookings} sessions</Text>
-              </View>
-              <ProgressBar percent={slot.occupancy} color={colors.red} height={7} />
-            </View>
-          ))
-        ) : (
-          <Text style={styles.menuSub}>No bookings recorded yet.</Text>
-        )}
-      </Card>
-
-      {/* Court Expenses & Net Profit Tracker */}
-      <View style={styles.expenseHeaderRow}>
-        <Text style={styles.sectionTitle}>Court Expenses ({expenses.length})</Text>
-        <Pressable
-          onPress={() => {
-            setError('');
-            setExpenseModal(true);
-          }}
-          style={styles.addExpensePill}
-        >
-          <Plus size={14} color={colors.white} strokeWidth={2.5} />
-          <Text style={styles.addExpenseText}>Log Expense</Text>
-        </Pressable>
+        <View style={styles.profileHeaderAccentBar} />
       </View>
-      <Card style={{ paddingVertical: 6 }}>
-        {expenses.length ? (
-          expenses.map((exp, idx, arr) => (
-            <View
-              key={exp.id}
-              style={[
-                styles.expenseRow,
-                idx === arr.length - 1 && { borderBottomWidth: 0 },
-              ]}
-            >
-              <View style={[styles.statIconWrap, { backgroundColor: colors.dangerSoft }]}>
-                <Receipt size={16} color={colors.danger} />
+
+      <ScrollView
+        style={{ flex: 1, backgroundColor: '#F4F6FC' }}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing || syncing}
+            onRefresh={handleRefresh}
+            tintColor="#E51E2A"
+            colors={['#E51E2A']}
+          />
+        }
+        contentContainerStyle={{
+          paddingHorizontal: horizontalPad,
+          paddingTop: 14,
+          paddingBottom: 28,
+          maxWidth: tabletMaxWidth,
+          width: '100%',
+          alignSelf: 'center',
+        }}
+      >
+        <ToastBanner message={feedback} onDismiss={() => setFeedback('')} />
+        {error ? <ToastBanner message={error} tone="danger" onDismiss={() => setError('')} /> : null}
+
+        {/* Date Filter Tabs: ONLY Daily, Weekly, Monthly */}
+        <View style={styles.repFilterRow}>
+          {['Daily', 'Weekly', 'Monthly'].map((opt) => {
+            const active = period === opt;
+            return (
+              <Pressable
+                key={opt}
+                onPress={() => setPeriod(opt)}
+                style={({ pressed }) => [
+                  styles.repFilterBtn,
+                  active && styles.repFilterBtnActive,
+                  pressed && { opacity: 0.9, transform: [{ scale: 0.98 }] },
+                ]}
+              >
+                <CalendarDays
+                  size={isCompact ? 14 : 15}
+                  color={active ? '#FFFFFF' : '#10234A'}
+                  strokeWidth={2.2}
+                />
+                <Text
+                  style={[
+                    styles.repFilterText,
+                    active && styles.repFilterTextActive,
+                    isCompact && { fontSize: 12.5 },
+                  ]}
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={1.12}
+                >
+                  {opt}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {refreshing ? (
+          <View style={styles.repLoadingBar}>
+            <ActivityIndicator size="small" color="#E51E2A" />
+            <Text style={styles.repLoadingText}>Syncing latest bookings & expenses...</Text>
+          </View>
+        ) : null}
+
+        <Animated.View
+          style={{
+            opacity: contentFade,
+            transform: [{ translateY: contentY }],
+          }}
+        >
+          {/* Revenue Summary: Total Revenue, Total Expenses, Net Profit */}
+          <View style={styles.repSummaryStack}>
+            {/* 1. Total Revenue */}
+            <View style={styles.repSummaryCard}>
+              <View style={[styles.repSummaryIconCircle, { backgroundColor: '#10234A' }]}>
+                <IndianRupee size={22} color="#FFFFFF" strokeWidth={2.4} />
               </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.menuLabel}>{exp.title}</Text>
-                <Text style={styles.menuSub}>
-                  {exp.category} · {formatDateDisplay(exp.date)}
-                  {exp.note ? ` · ${exp.note}` : ''}
+              <View style={styles.repSummaryCenter}>
+                <Text style={styles.repSummaryLabel} numberOfLines={1} maxFontSizeMultiplier={1.15}>
+                  Total Revenue
+                </Text>
+                <Text
+                  style={[styles.repSummaryAmount, isCompact && { fontSize: 21 }]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                  maxFontSizeMultiplier={1.15}
+                >
+                  ₹{reportData.totalRevenue.toLocaleString('en-IN')}
                 </Text>
               </View>
-              <Text style={styles.expenseAmt}>-₹{exp.amount.toLocaleString('en-IN')}</Text>
-              <Pressable
-                onPress={async () => {
-                  await deleteExpense(exp.id);
-                  setFeedback('Expense removed.');
-                }}
-                hitSlop={8}
+              <View style={styles.repSummaryDivider} />
+              <View style={styles.repTrendCol}>
+                <View
+                  style={[
+                    styles.repTrendPill,
+                    { backgroundColor: reportData.revTrend.isUp ? '#E6F9ED' : '#FEE2E2' },
+                  ]}
+                >
+                  {reportData.revTrend.isUp ? (
+                    <TrendingUp size={12} color="#16A34A" strokeWidth={2.5} />
+                  ) : (
+                    <TrendingDown size={12} color="#E51E2A" strokeWidth={2.5} />
+                  )}
+                  <Text
+                    style={[
+                      styles.repTrendPct,
+                      { color: reportData.revTrend.isUp ? '#16A34A' : '#E51E2A' },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {reportData.revTrend.text}
+                  </Text>
+                </View>
+                <Text style={styles.repTrendSub} numberOfLines={1}>
+                  {reportData.revTrend.sub}
+                </Text>
+              </View>
+            </View>
+
+            {/* 2. Total Expenses */}
+            <View style={styles.repSummaryCard}>
+              <View style={[styles.repSummaryIconCircle, { backgroundColor: '#E51E2A' }]}>
+                <Wallet size={21} color="#FFFFFF" strokeWidth={2.2} />
+              </View>
+              <View style={styles.repSummaryCenter}>
+                <Text style={styles.repSummaryLabel} numberOfLines={1} maxFontSizeMultiplier={1.15}>
+                  Total Expenses
+                </Text>
+                <Text
+                  style={[styles.repSummaryAmount, isCompact && { fontSize: 21 }]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                  maxFontSizeMultiplier={1.15}
+                >
+                  ₹{reportData.totalExpenses.toLocaleString('en-IN')}
+                </Text>
+              </View>
+              <View style={styles.repSummaryDivider} />
+              <View style={styles.repTrendCol}>
+                <View
+                  style={[
+                    styles.repTrendPill,
+                    {
+                      backgroundColor:
+                        reportData.expTrend.hasDelta && reportData.expTrend.pct > 0
+                          ? '#FEE2E2'
+                          : '#FEF2F2',
+                    },
+                  ]}
+                >
+                  {reportData.expTrend.pct !== null && reportData.expTrend.pct < 0 ? (
+                    <TrendingDown size={12} color="#16A34A" strokeWidth={2.5} />
+                  ) : (
+                    <TrendingUp size={12} color="#E51E2A" strokeWidth={2.5} />
+                  )}
+                  <Text
+                    style={[
+                      styles.repTrendPct,
+                      {
+                        color:
+                          reportData.expTrend.pct !== null && reportData.expTrend.pct < 0
+                            ? '#16A34A'
+                            : '#E51E2A',
+                      },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {reportData.expTrend.text}
+                  </Text>
+                </View>
+                <Text style={styles.repTrendSub} numberOfLines={1}>
+                  {reportData.expTrend.sub}
+                </Text>
+              </View>
+            </View>
+
+            {/* 3. Net Profit */}
+            <View style={styles.repSummaryCard}>
+              <View
+                style={[
+                  styles.repSummaryIconCircle,
+                  {
+                    backgroundColor: reportData.netProfit >= 0 ? '#DCFCE7' : '#FEE2E2',
+                  },
+                ]}
               >
-                <Trash2 size={15} color={colors.subtle} />
-              </Pressable>
+                {reportData.netProfit >= 0 ? (
+                  <TrendingUp size={22} color="#16A34A" strokeWidth={2.4} />
+                ) : (
+                  <TrendingDown size={22} color="#E51E2A" strokeWidth={2.4} />
+                )}
+              </View>
+              <View style={styles.repSummaryCenter}>
+                <Text style={styles.repSummaryLabel} numberOfLines={1} maxFontSizeMultiplier={1.15}>
+                  Net Profit
+                </Text>
+                <Text
+                  style={[
+                    styles.repSummaryAmount,
+                    isCompact && { fontSize: 21 },
+                    { color: reportData.netProfit >= 0 ? '#16A34A' : '#E51E2A' },
+                  ]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                  maxFontSizeMultiplier={1.15}
+                >
+                  {formatSignedCurrency(reportData.netProfit)}
+                </Text>
+              </View>
+              <View style={styles.repSummaryDivider} />
+              <View style={styles.repTrendCol}>
+                <View
+                  style={[
+                    styles.repTrendPill,
+                    { backgroundColor: reportData.profitTrend.isUp ? '#E6F9ED' : '#FEE2E2' },
+                  ]}
+                >
+                  {reportData.profitTrend.isUp ? (
+                    <TrendingUp size={12} color="#16A34A" strokeWidth={2.5} />
+                  ) : (
+                    <TrendingDown size={12} color="#E51E2A" strokeWidth={2.5} />
+                  )}
+                  <Text
+                    style={[
+                      styles.repTrendPct,
+                      { color: reportData.profitTrend.isUp ? '#16A34A' : '#E51E2A' },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {reportData.profitTrend.text}
+                  </Text>
+                </View>
+                <Text style={styles.repTrendSub} numberOfLines={1}>
+                  {reportData.profitTrend.sub}
+                </Text>
+              </View>
             </View>
-          ))
-        ) : (
-          <Text style={[styles.menuSub, { paddingVertical: 12 }]}>
-            No court expenses logged yet.
-          </Text>
-        )}
-      </Card>
+          </View>
 
-      <Button
-        title="Export Full Ledger (CSV)"
-        icon={Download}
-        variant="navy"
-        onPress={handleExportCsv}
-        style={{ marginTop: 16 }}
-      />
+          {/* Business Overview: 2-Column Grid of 4 Simple Cards */}
+          <View style={styles.repGrid}>
+            <View style={styles.repGridCard}>
+              <View style={[styles.repGridIconCircle, { backgroundColor: '#EEF2FF' }]}>
+                <CalendarDays size={20} color="#10234A" strokeWidth={2.2} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.repGridLabel} numberOfLines={1} maxFontSizeMultiplier={1.12}>
+                  Total Bookings
+                </Text>
+                <Text
+                  style={[styles.repGridVal, isCompact && { fontSize: 18 }]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                >
+                  {reportData.totalBookings}
+                </Text>
+              </View>
+            </View>
 
-      {/* Log Expense Modal */}
-      <Modal
-        transparent
-        visible={expenseModal}
-        animationType="fade"
-        onRequestClose={() => setExpenseModal(false)}
-      >
-        <View style={styles.modalBackdrop}>
-          <Card style={[styles.modalCard, { alignItems: 'stretch' }]}>
-            <Text style={styles.modalTitle}>Log Court Expense</Text>
-            <Input
-              label="Expense Title"
-              value={expTitle}
-              onChangeText={setExpTitle}
-              placeholder="e.g. Shuttlecocks Box / Light Bill"
-              containerStyle={{ marginTop: 12 }}
-            />
-            <Input
-              label="Amount (₹)"
-              value={expAmount}
-              onChangeText={setExpAmount}
-              keyboardType="numeric"
-              placeholder="e.g. 1200"
-            />
-            <Text style={[styles.switchTitle, { marginBottom: 8 }]}>Category</Text>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
-              {['Shuttlecocks', 'Maintenance', 'Electricity', 'Staff', 'Other'].map((cat) => (
-                <Chip
-                  key={cat}
-                  label={cat}
-                  active={expCategory === cat}
-                  onPress={() => setExpCategory(cat)}
-                />
-              ))}
+            <View style={styles.repGridCard}>
+              <View style={[styles.repGridIconCircle, { backgroundColor: '#EEF2FF' }]}>
+                <Wallet size={20} color="#10234A" strokeWidth={2.2} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.repGridLabel} numberOfLines={1} maxFontSizeMultiplier={1.12}>
+                  Cash Collection
+                </Text>
+                <Text
+                  style={[styles.repGridVal, isCompact && { fontSize: 18 }]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.75}
+                >
+                  ₹{reportData.cashCollection.toLocaleString('en-IN')}
+                </Text>
+              </View>
             </View>
-            <Input
-              label="Note (Optional)"
-              value={expNote}
-              onChangeText={setExpNote}
-              placeholder="Vendor or bill note"
-            />
-            <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
-              <Button
-                title="Cancel"
-                variant="outline"
-                small
-                onPress={() => setExpenseModal(false)}
-                style={{ flex: 1 }}
-              />
-              <Button
-                title="Save Expense"
-                icon={CheckCircle2}
-                small
-                loading={savingExp}
-                onPress={handleSaveExpense}
-                style={{ flex: 1 }}
-              />
+
+            <View style={styles.repGridCard}>
+              <View style={[styles.repGridIconCircle, { backgroundColor: '#E7F0FF' }]}>
+                <QrCode size={20} color="#1D4ED8" strokeWidth={2.2} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.repGridLabel} numberOfLines={1} maxFontSizeMultiplier={1.12}>
+                  Online / QR Collection
+                </Text>
+                <Text
+                  style={[styles.repGridVal, isCompact && { fontSize: 18 }]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.75}
+                >
+                  ₹{reportData.onlineCollection.toLocaleString('en-IN')}
+                </Text>
+              </View>
             </View>
-          </Card>
-        </View>
-      </Modal>
-    </Screen>
+
+            <View style={styles.repGridCard}>
+              <View style={[styles.repGridIconCircle, { backgroundColor: '#FFF2D9' }]}>
+                <Clock3 size={20} color="#D97706" strokeWidth={2.2} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.repGridLabel} numberOfLines={1} maxFontSizeMultiplier={1.12}>
+                  Pending Payments
+                </Text>
+                <Text
+                  style={[styles.repGridVal, isCompact && { fontSize: 18 }]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.75}
+                >
+                  ₹{reportData.pendingAmount.toLocaleString('en-IN')}
+                </Text>
+                {reportData.pendingCount > 0 ? (
+                  <Text style={styles.repPendingCount} numberOfLines={1}>
+                    {reportData.pendingCount} unpaid
+                  </Text>
+                ) : null}
+              </View>
+            </View>
+          </View>
+
+          {/* Export Report (CSV) Action Card */}
+          <Pressable
+            onPress={handleExportCsv}
+            disabled={exporting}
+            style={({ pressed }) => [
+              styles.repExportCard,
+              pressed && { opacity: 0.9, transform: [{ scale: 0.99 }] },
+            ]}
+          >
+            <View style={styles.repExportIconWrap}>
+              {exporting ? (
+                <ActivityIndicator size="small" color="#10234A" />
+              ) : (
+                <FileSpreadsheet size={20} color="#10234A" strokeWidth={2.2} />
+              )}
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.repExportText} numberOfLines={1}>
+                Export Report (CSV)
+              </Text>
+            </View>
+            <View style={styles.repExportPeriodBadge}>
+              <Text style={styles.repExportPeriodText}>{period}</Text>
+            </View>
+            <ChevronRight size={20} color="#10234A" strokeWidth={2.3} />
+          </Pressable>
+        </Animated.View>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+function ProfileHeaderArtwork({ compact = false }) {
+  const w = compact ? 116 : 138;
+  const h = compact ? 74 : 84;
+  return (
+    <View pointerEvents="none" style={styles.profileArtWrap}>
+      <Svg width={w} height={h} viewBox="0 0 140 88" fill="none">
+        <Defs>
+          <SvgLinearGradient id="orangeArc" x1="0%" y1="100%" x2="100%" y2="0%">
+            <SvgStop offset="0%" stopColor="#FF941F" stopOpacity="0.15" />
+            <SvgStop offset="55%" stopColor="#FF941F" stopOpacity="0.92" />
+            <SvgStop offset="100%" stopColor="#FFB85C" stopOpacity="1" />
+          </SvgLinearGradient>
+          <SvgLinearGradient id="spotBeam" x1="50%" y1="0%" x2="50%" y2="100%">
+            <SvgStop offset="0%" stopColor="#60A5FA" stopOpacity="0.32" />
+            <SvgStop offset="100%" stopColor="#10234A" stopOpacity="0" />
+          </SvgLinearGradient>
+        </Defs>
+
+        {/* Subtle Stadium Overhead Spotlight Glows */}
+        <SvgPath d="M22 0 L48 0 L62 66 L6 66 Z" fill="url(#spotBeam)" />
+        <SvgPath d="M88 0 L118 0 L132 66 L72 66 Z" fill="url(#spotBeam)" />
+        <SvgCircle cx="35" cy="7" r="3" fill="#93C5FD" fillOpacity="0.65" />
+        <SvgCircle cx="103" cy="7" r="3" fill="#93C5FD" fillOpacity="0.65" />
+
+        {/* Orange Curved Accent Speed Trails */}
+        <SvgPath
+          d="M12 72 C52 66, 98 44, 128 16 C96 50, 52 72, 12 77 Z"
+          fill="url(#orangeArc)"
+        />
+        <SvgPath
+          d="M28 80 C68 74, 110 52, 136 26 C108 58, 68 80, 28 84 Z"
+          fill="#FF941F"
+          fillOpacity="0.72"
+        />
+
+        {/* Tilted White Badminton Shuttlecock */}
+        <SvgG transform="translate(88, 12) rotate(36)">
+          <SvgPath d="M8 22 L1 3 L7 5 L12 2 L17 5 L23 3 L16 22 Z" fill="#FFFFFF" />
+          <SvgPath d="M7 13 L17 13" stroke="#10234A" strokeWidth="1" strokeOpacity="0.35" />
+          <SvgLine x1="9" y1="21" x2="5" y2="5" stroke="#10234A" strokeWidth="0.9" strokeOpacity="0.3" />
+          <SvgLine x1="12" y1="21" x2="12" y2="3" stroke="#10234A" strokeWidth="0.9" strokeOpacity="0.3" />
+          <SvgLine x1="15" y1="21" x2="19" y2="5" stroke="#10234A" strokeWidth="0.9" strokeOpacity="0.3" />
+          <SvgPath d="M7.5 21 L16.5 21 L15.5 25 L8.5 25 Z" fill="#E51E2A" />
+          <SvgCircle cx="12" cy="28" r="4.6" fill="#FFFFFF" />
+        </SvgG>
+      </Svg>
+    </View>
   );
 }
 
 export function ProfileScreen({ navigation }) {
-  const { adminProfile, courtSettings, updateAdminProfile } = useApp();
-  const [name, setName] = useState(adminProfile.name);
-  const [phone, setPhone] = useState(adminProfile.phone);
+  const { width } = useWindowDimensions();
+  const isCompact = width < 375;
+  const horizontalPad = width < 365 ? 12 : 16;
+  const tabletMaxWidth = width >= 640 ? 640 : undefined;
+
+  const { adminProfile, courtSettings, updateAdminProfile, logoutAdmin } = useApp();
+  const [name, setName] = useState(adminProfile.name || '');
+  const [phone, setPhone] = useState(adminProfile.phone || '');
   const [editing, setEditing] = useState(false);
-  const [changingPass, setChangingPass] = useState(false);
-  const [currentPass, setCurrentPass] = useState('');
-  const [newPass, setNewPass] = useState('');
+  const [savingProfile, setSavingProfile] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [logoutModalOpen, setLogoutModalOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
 
-  const saveProfile = () => {
-    if (!name.trim() || phone.replace(/\D/g, '').length < 10) {
-      setError('Enter a valid full name and 10-digit mobile number.');
-      return;
+  // Lightweight card entrance & interactive press animations
+  const heroFade = useRef(new Animated.Value(0)).current;
+  const heroY = useRef(new Animated.Value(12)).current;
+  const infoFade = useRef(new Animated.Value(0)).current;
+  const infoY = useRef(new Animated.Value(14)).current;
+  const secFade = useRef(new Animated.Value(0)).current;
+  const secY = useRef(new Animated.Value(16)).current;
+  const logoutFade = useRef(new Animated.Value(0)).current;
+  const logoutScale = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    setName(adminProfile.name || '');
+    setPhone(adminProfile.phone || '');
+  }, [adminProfile.name, adminProfile.phone]);
+
+  useEffect(() => {
+    Animated.stagger(65, [
+      Animated.parallel([
+        Animated.timing(heroFade, {
+          toValue: 1,
+          duration: 280,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
+        Animated.timing(heroY, {
+          toValue: 0,
+          duration: 280,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
+      ]),
+      Animated.parallel([
+        Animated.timing(infoFade, {
+          toValue: 1,
+          duration: 280,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
+        Animated.timing(infoY, {
+          toValue: 0,
+          duration: 280,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
+      ]),
+      Animated.parallel([
+        Animated.timing(secFade, {
+          toValue: 1,
+          duration: 280,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
+        Animated.timing(secY, {
+          toValue: 0,
+          duration: 280,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
+      ]),
+      Animated.timing(logoutFade, {
+        toValue: 1,
+        duration: 260,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: USE_NATIVE_DRIVER,
+      }),
+    ]).start();
+  }, [heroFade, heroY, infoFade, infoY, secFade, secY, logoutFade]);
+
+  const handleBack = () => {
+    if (navigation.canGoBack()) {
+      navigation.goBack();
+    } else {
+      navigation.navigate('MoreHome');
     }
-    updateAdminProfile({ name, phone });
-    setEditing(false);
-    setError('');
-    setFeedback('Admin profile updated successfully.');
   };
 
-  const savePassword = async () => {
-    if (!currentPass || newPass.length < 6) {
-      setError('Enter current password and a new password (min 6 chars).');
-      return;
-    }
-    if (isRemoteToken(getAuthToken())) {
-      try {
-        await api.changePassword(currentPass, newPass);
-      } catch (err) {
-        if (err?.status && err.status < 500) {
-          setError(err.message);
-          return;
-        }
-      }
-    }
-    const localRes = await changeOfflinePassword(currentPass, newPass);
-    if (localRes?.error && !isRemoteToken(getAuthToken())) {
-      setError(localRes.error);
-      return;
-    }
-    setCurrentPass('');
-    setNewPass('');
-    setChangingPass(false);
+  const toggleEdit = () => {
     setError('');
-    setFeedback('Admin password updated successfully.');
+    setFeedback('');
+    if (editing) {
+      setName(adminProfile.name || '');
+      setPhone(adminProfile.phone || '');
+      setEditing(false);
+    } else {
+      setEditing(true);
+    }
+  };
+
+  const saveProfile = async () => {
+    const cleanName = String(name || '').trim();
+    const digits = String(phone || '').replace(/\D/g, '');
+    if (!cleanName || cleanName.length < 2) {
+      setError('Please enter a valid full name.');
+      return;
+    }
+    if (digits.length < 10 || digits.length > 13) {
+      setError('Please enter a valid 10-digit mobile number.');
+      return;
+    }
+    setSavingProfile(true);
+    setError('');
+    try {
+      const res = await updateAdminProfile({ name: cleanName, phone: String(phone).trim() });
+      if (res?.error) {
+        setError(res.error);
+        return;
+      }
+      setEditing(false);
+      setFeedback('Admin profile updated successfully.');
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const confirmLogout = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await logoutAdmin();
+      setLogoutModalOpen(false);
+      resetToLoginScreen(navigation);
+    } finally {
+      setLoggingOut(false);
+    }
+  };
+
+  const pressLogoutIn = () => {
+    Animated.spring(logoutScale, {
+      toValue: 0.98,
+      useNativeDriver: USE_NATIVE_DRIVER,
+      speed: 28,
+    }).start();
+  };
+
+  const pressLogoutOut = () => {
+    Animated.spring(logoutScale, {
+      toValue: 1,
+      useNativeDriver: USE_NATIVE_DRIVER,
+      speed: 24,
+    }).start();
   };
 
   return (
-    <Screen
-      topColor={colors.red}
-      edges={['top', 'bottom']}
-      header={
-        <RedHeader
-          title="Admin Profile"
-          subtitle="Account & security details"
-          back
-          navigation={navigation}
-          action={
-            <Pressable
-              onPress={() => {
-                setEditing((e) => !e);
-                setError('');
-              }}
-              style={styles.markAllBtn}
+    <SafeAreaView style={styles.profileSafe} edges={['top']}>
+      {/* Compact Premium Navy Blue Header */}
+      <View style={styles.profileHeader}>
+        <ProfileHeaderArtwork compact={isCompact} />
+
+        <View style={[styles.profileHeaderRow, { paddingHorizontal: horizontalPad }]}>
+          <Pressable
+            onPress={handleBack}
+            style={({ pressed }) => [
+              styles.profileBackBtn,
+              isCompact && { width: 38, height: 38, borderRadius: 11 },
+              pressed && { opacity: 0.85, transform: [{ scale: 0.96 }] },
+            ]}
+            accessibilityLabel="Go back"
+            hitSlop={6}
+          >
+            <ArrowLeft size={isCompact ? 18 : 20} color="#FFFFFF" strokeWidth={2.5} />
+          </Pressable>
+
+          <View style={styles.profileHeaderTitles}>
+            <Text
+              style={[styles.profileHeaderTitle, isCompact && { fontSize: 19 }]}
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.15}
             >
-              <Text style={styles.markAllText}>{editing ? 'Cancel' : 'Edit'}</Text>
-            </Pressable>
-          }
-        />
-      }
-    >
-      <ToastBanner message={feedback} onDismiss={() => setFeedback('')} />
-      {error ? <ToastBanner message={error} tone="danger" onDismiss={() => setError('')} /> : null}
-
-      <Card style={styles.profileBanner}>
-        <View style={styles.profileAvatar}>
-          <Text style={styles.profileInitials}>{adminProfile.initials}</Text>
+              Admin Profile
+            </Text>
+            <Text
+              style={[styles.profileHeaderSub, isCompact && { fontSize: 12 }]}
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.15}
+            >
+              Account & Security Details
+            </Text>
+          </View>
         </View>
-        <Text style={styles.profileName}>{adminProfile.name}</Text>
-        <Text style={styles.profileRole}>{adminProfile.role}</Text>
-        <View style={styles.rolePill}>
-          <ShieldCheck size={14} color={colors.success} />
-          <Text style={styles.rolePillText}>Full Court Access · Active since {adminProfile.since}</Text>
-        </View>
-      </Card>
 
-      <Card style={{ marginTop: 14 }}>
-        <Input
-          label="Full Name"
-          icon={UserRound}
-          value={name}
-          onChangeText={setName}
-          editable={editing}
-        />
-        <Input
-          label="Mobile Number"
-          value={phone}
-          onChangeText={setPhone}
-          keyboardType="phone-pad"
-          editable={editing}
-        />
-        <Input
-          label="Admin Email"
-          value={adminProfile.email}
-          editable={false}
-          containerStyle={{ marginBottom: editing ? 14 : 0 }}
-        />
-        {editing ? (
-          <Button title="Save Profile Changes" icon={CheckCircle2} onPress={saveProfile} />
-        ) : null}
-      </Card>
+        <View style={styles.profileHeaderAccentBar} />
+      </View>
 
-      <Text style={styles.group}>SECURITY & APPLICATION</Text>
-      <Card style={styles.menuCard}>
-        <MenuItem
-          icon={KeyRound}
-          label="Change Password"
-          subtitle="Update login password"
-          onPress={() => {
-            setChangingPass((v) => !v);
-            setError('');
-          }}
-          color={colors.warning}
-        />
-        <MenuItem
-          icon={Info}
-          label="About Application"
-          subtitle={`${courtSettings.shortName} Admin · v1.0.0`}
-          onPress={() => setAboutOpen(true)}
-          last
-        />
-      </Card>
-
-      {changingPass ? (
-        <Card style={{ marginTop: 12 }}>
-          <Input
-            label="Current Password"
-            value={currentPass}
-            onChangeText={setCurrentPass}
-            secureTextEntry
-            placeholder="Enter current password"
-          />
-          <Input
-            label="New Password"
-            value={newPass}
-            onChangeText={setNewPass}
-            secureTextEntry
-            placeholder="Minimum 6 characters"
-          />
-          <Button title="Update Password" onPress={savePassword} />
-        </Card>
-      ) : null}
-
-      <Button
-        title="Logout"
-        icon={LogOut}
-        variant="danger"
-        onPress={() => {
-          setAuthToken('');
-          navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
+      <ScrollView
+        style={{ flex: 1, backgroundColor: '#F3F5FC' }}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{
+          paddingHorizontal: horizontalPad,
+          paddingTop: 14,
+          paddingBottom: 28,
+          maxWidth: tabletMaxWidth,
+          width: '100%',
+          alignSelf: 'center',
         }}
-        style={{ marginTop: 20 }}
-      />
+      >
+        <ToastBanner message={feedback} onDismiss={() => setFeedback('')} />
+        {error ? <ToastBanner message={error} tone="danger" onDismiss={() => setError('')} /> : null}
 
+        {/* Premium Profile Hero Card */}
+        <Animated.View
+          style={{
+            opacity: heroFade,
+            transform: [{ translateY: heroY }],
+          }}
+        >
+          <View style={styles.heroProfileCard}>
+            {/* Subtle Corner Decorative Shapes */}
+            <View pointerEvents="none" style={styles.cornerRedTopLeft} />
+            <View pointerEvents="none" style={styles.cornerNavyTopLeft} />
+            <View pointerEvents="none" style={styles.cornerRedBottomRight} />
+            <View pointerEvents="none" style={styles.cornerNavyBottomRight} />
+
+            {/* Top-Right Edit Profile Pill */}
+            <Pressable
+              onPress={toggleEdit}
+              style={({ pressed }) => [
+                styles.heroEditBtn,
+                editing && styles.heroEditBtnActive,
+                pressed && { opacity: 0.85, transform: [{ scale: 0.96 }] },
+              ]}
+              accessibilityLabel={editing ? 'Cancel editing' : 'Edit profile'}
+            >
+              <Edit3 size={13} color={editing ? '#E51E2A' : '#10234A'} strokeWidth={2.4} />
+              <Text style={[styles.heroEditText, editing && { color: '#E51E2A' }]}>
+                {editing ? 'Cancel' : 'Edit'}
+              </Text>
+            </Pressable>
+
+            {/* Circular Red Avatar with White Initials + Navy Shield Badge */}
+            <View style={[styles.heroAvatarRing, isCompact && { width: 82, height: 82, borderRadius: 41 }]}>
+              <View style={[styles.heroAvatarCircle, isCompact && { width: 70, height: 70, borderRadius: 35 }]}>
+                <Text
+                  style={[styles.heroAvatarInitials, isCompact && { fontSize: 24 }]}
+                  maxFontSizeMultiplier={1.15}
+                >
+                  {adminProfile.initials || 'CM'}
+                </Text>
+              </View>
+              <View style={styles.heroShieldBadge}>
+                <ShieldCheck size={14} color="#FFFFFF" strokeWidth={2.5} />
+              </View>
+            </View>
+
+            <Text
+              style={[styles.heroAdminName, isCompact && { fontSize: 18 }]}
+              numberOfLines={2}
+              maxFontSizeMultiplier={1.15}
+            >
+              {adminProfile.name || 'Chetan Mangal Patil'}
+            </Text>
+            <Text style={styles.heroAdminRole} numberOfLines={1} maxFontSizeMultiplier={1.15}>
+              {adminProfile.role || 'Court Administrator'}
+            </Text>
+
+            <View style={styles.accessBadgePill}>
+              <View style={styles.accessCheckDot}>
+                <CheckCircle2 size={13} color="#FFFFFF" strokeWidth={2.6} />
+              </View>
+              <Text
+                style={[styles.accessBadgeText, isCompact && { fontSize: 11 }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
+                maxFontSizeMultiplier={1.12}
+              >
+                Full Court Access • Active since {adminProfile.since || 'Dec 2026'}
+              </Text>
+            </View>
+          </View>
+        </Animated.View>
+
+        {/* Personal Information Card */}
+        <Animated.View
+          style={{
+            opacity: infoFade,
+            transform: [{ translateY: infoY }],
+            marginTop: 14,
+          }}
+        >
+          <View style={styles.sectionWhiteCard}>
+            <View style={styles.cardSectionHead}>
+              <View style={styles.navyCircleBadge}>
+                <UserRound size={15} color="#FFFFFF" strokeWidth={2.4} />
+              </View>
+              <Text style={styles.cardSectionTitle}>Personal Information</Text>
+            </View>
+
+            {editing ? (
+              <View style={{ marginTop: 12 }}>
+                <Input
+                  label="Full Name"
+                  icon={UserRound}
+                  value={name}
+                  onChangeText={setName}
+                  placeholder="Enter admin full name"
+                />
+                <Input
+                  label="Mobile Number"
+                  icon={Phone}
+                  value={phone}
+                  onChangeText={setPhone}
+                  keyboardType="phone-pad"
+                  placeholder="10-digit mobile number"
+                  maxLength={13}
+                />
+                <View style={styles.readonlyEmailBox}>
+                  <Mail size={15} color="#64748B" strokeWidth={2} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.readonlyEmailLabel}>Admin Email (System ID)</Text>
+                    <Text style={styles.readonlyEmailVal} numberOfLines={1}>
+                      {adminProfile.email || 'admin@jaishivaray.in'}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.editActionsRow}>
+                  <Pressable
+                    onPress={toggleEdit}
+                    style={({ pressed }) => [styles.editCancelBtn, pressed && { opacity: 0.85 }]}
+                    disabled={savingProfile}
+                  >
+                    <Text style={styles.editCancelText}>Cancel</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={saveProfile}
+                    style={({ pressed }) => [styles.editSaveBtn, pressed && { opacity: 0.88 }]}
+                    disabled={savingProfile}
+                  >
+                    {savingProfile ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <>
+                        <CheckCircle2 size={16} color="#FFFFFF" strokeWidth={2.4} />
+                        <Text style={styles.editSaveText}>Save Profile</Text>
+                      </>
+                    )}
+                  </Pressable>
+                </View>
+              </View>
+            ) : (
+              <View style={{ marginTop: 4 }}>
+                <View style={styles.infoRowItem}>
+                  <View style={styles.infoRowLeft}>
+                    <Phone size={16} color="#10234A" strokeWidth={2.2} />
+                    <Text style={styles.infoRowLabel}>Mobile Number</Text>
+                  </View>
+                  <Text style={styles.infoRowValue} numberOfLines={1}>
+                    {adminProfile.phone || '—'}
+                  </Text>
+                </View>
+
+                <View style={styles.infoRowItem}>
+                  <View style={styles.infoRowLeft}>
+                    <Mail size={16} color="#10234A" strokeWidth={2.2} />
+                    <Text style={styles.infoRowLabel}>Admin Email</Text>
+                  </View>
+                  <Text style={styles.infoRowValue} numberOfLines={1} ellipsizeMode="middle">
+                    {adminProfile.email || 'admin@jaishivaray.in'}
+                  </Text>
+                </View>
+
+                <View style={[styles.infoRowItem, { borderBottomWidth: 0, paddingBottom: 2 }]}>
+                  <View style={styles.infoRowLeft}>
+                    <UserRound size={16} color="#10234A" strokeWidth={2.2} />
+                    <Text style={styles.infoRowLabel}>Full Name</Text>
+                  </View>
+                  <Text style={styles.infoRowValue} numberOfLines={1} ellipsizeMode="tail">
+                    {adminProfile.name || '—'}
+                  </Text>
+                </View>
+              </View>
+            )}
+          </View>
+        </Animated.View>
+
+        {/* Security & Application Card */}
+        <Animated.View
+          style={{
+            opacity: secFade,
+            transform: [{ translateY: secY }],
+            marginTop: 14,
+          }}
+        >
+          <View style={styles.sectionWhiteCard}>
+            <View style={styles.cardSectionHead}>
+              <View style={styles.navyCircleBadge}>
+                <LockKeyhole size={14} color="#FFFFFF" strokeWidth={2.4} />
+              </View>
+              <Text style={styles.cardSectionTitle}>Security & Application</Text>
+            </View>
+
+            <View style={{ gap: 10, marginTop: 12 }}>
+              <Pressable
+                onPress={() => {
+                  setError('');
+                  setFeedback('');
+                  navigation.navigate('ChangePassword');
+                }}
+                style={({ pressed }) => [
+                  styles.secActionRow,
+                  pressed && { backgroundColor: '#E9EFFD', transform: [{ scale: 0.99 }] },
+                ]}
+              >
+                <View style={styles.secIconWrap}>
+                  <KeyRound size={18} color="#10234A" strokeWidth={2.2} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.secRowTitle}>Change Password</Text>
+                  <Text style={styles.secRowSub} numberOfLines={1}>
+                    Update your login password
+                  </Text>
+                </View>
+                <ChevronRight size={18} color="#10234A" strokeWidth={2.2} />
+              </Pressable>
+
+              <Pressable
+                onPress={() => setAboutOpen(true)}
+                style={({ pressed }) => [
+                  styles.secActionRow,
+                  pressed && { backgroundColor: '#E9EFFD', transform: [{ scale: 0.99 }] },
+                ]}
+              >
+                <View style={styles.secIconWrap}>
+                  <Info size={18} color="#10234A" strokeWidth={2.2} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.secRowTitle}>About Application</Text>
+                  <Text style={styles.secRowSub} numberOfLines={1}>
+                    {courtSettings.shortName || 'Jai Shivaray Kelivanam'} Admin • v{APP_VERSION}
+                  </Text>
+                </View>
+                <ChevronRight size={18} color="#10234A" strokeWidth={2.2} />
+              </Pressable>
+            </View>
+          </View>
+        </Animated.View>
+
+        {/* Premium Logout Card */}
+        <Animated.View
+          style={{
+            opacity: logoutFade,
+            transform: [{ scale: logoutScale }],
+            marginTop: 14,
+          }}
+        >
+          <Pressable
+            onPress={() => setLogoutModalOpen(true)}
+            onPressIn={pressLogoutIn}
+            onPressOut={pressLogoutOut}
+            style={({ pressed }) => [styles.logoutCardBtn, pressed && { opacity: 0.92 }]}
+          >
+            <View style={styles.logoutIconBox}>
+              <LogOut size={19} color="#E51E2A" strokeWidth={2.3} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.logoutCardTitle}>Logout</Text>
+              <Text style={styles.logoutCardSub} numberOfLines={1}>
+                Sign out from admin account
+              </Text>
+            </View>
+            <ChevronRight size={19} color="#E51E2A" strokeWidth={2.4} />
+          </Pressable>
+        </Animated.View>
+      </ScrollView>
+
+      {/* Logout Confirmation Dialog */}
+      <Modal
+        transparent
+        visible={logoutModalOpen}
+        animationType="fade"
+        onRequestClose={() => !loggingOut && setLogoutModalOpen(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.confirmDialogCard}>
+            <View style={styles.confirmDialogIcon}>
+              <LogOut size={24} color="#E51E2A" strokeWidth={2.3} />
+            </View>
+            <Text style={styles.confirmDialogTitle}>Are you sure you want to logout?</Text>
+            <Text style={styles.confirmDialogSub}>
+              Only this device&apos;s active session and instant booking alerts will be signed out.
+              Other logged-in admin devices remain active.
+            </Text>
+
+            <View style={styles.confirmDialogBtns}>
+              <Pressable
+                onPress={() => setLogoutModalOpen(false)}
+                disabled={loggingOut}
+                style={({ pressed }) => [
+                  styles.dialogCancelBtn,
+                  pressed && { opacity: 0.85 },
+                ]}
+              >
+                <Text style={styles.dialogCancelText}>Cancel</Text>
+              </Pressable>
+
+              <Pressable
+                onPress={confirmLogout}
+                disabled={loggingOut}
+                style={({ pressed }) => [
+                  styles.dialogConfirmBtn,
+                  pressed && { opacity: 0.88 },
+                ]}
+              >
+                {loggingOut ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <>
+                    <LogOut size={16} color="#FFFFFF" strokeWidth={2.3} />
+                    <Text style={styles.dialogConfirmText}>Logout</Text>
+                  </>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* About Application Modal */}
       <Modal
         transparent
         visible={aboutOpen}
@@ -1153,29 +1877,275 @@ export function ProfileScreen({ navigation }) {
         onRequestClose={() => setAboutOpen(false)}
       >
         <View style={styles.modalBackdrop}>
-          <Card style={styles.modalCard}>
-            <View style={styles.aboutIcon}>
-              <Info size={26} color={colors.red} />
+          <View style={styles.confirmDialogCard}>
+            <View style={[styles.confirmDialogIcon, { backgroundColor: '#EFF4FF' }]}>
+              <Info size={25} color="#10234A" strokeWidth={2.3} />
             </View>
-            <Text style={styles.modalTitle}>Jai Shivaray Kelivanam Admin</Text>
-            <Text style={styles.modalBody}>
-              Version 1.0.0 · Built for managing 1 Badminton Court ({courtSettings.openingTime} –{' '}
-              {courtSettings.closingTime}, ₹{courtSettings.pricePerHour}/hr, 1–3 hr slots · Offline
-              Ready).
-            </Text>
+            <Text style={styles.confirmDialogTitle}>About Application</Text>
+
+            <View style={styles.aboutDetailList}>
+              <View style={styles.aboutDetailRow}>
+                <Text style={styles.aboutDetailKey}>Application Name</Text>
+                <Text style={styles.aboutDetailVal}>Jai Shivaray Kelivanam Admin</Text>
+              </View>
+              <View style={styles.aboutDetailRow}>
+                <Text style={styles.aboutDetailKey}>Application Version</Text>
+                <Text style={styles.aboutDetailVal}>v{APP_VERSION}</Text>
+              </View>
+              <View style={styles.aboutDetailRow}>
+                <Text style={styles.aboutDetailKey}>Court Setup</Text>
+                <Text style={styles.aboutDetailVal}>
+                  1 Court • {courtSettings.openingTime} – {courtSettings.closingTime}
+                </Text>
+              </View>
+              <View style={styles.aboutDetailRow}>
+                <Text style={styles.aboutDetailKey}>Developer</Text>
+                <Text style={styles.aboutDetailVal}>Jai Shivaray Sports Platform</Text>
+              </View>
+              <View style={[styles.aboutDetailRow, { borderBottomWidth: 0 }]}>
+                <Text style={styles.aboutDetailKey}>Copyright</Text>
+                <Text style={styles.aboutDetailVal}>© 2026 Jai Shivaray Kelivanam</Text>
+              </View>
+            </View>
+
             <Button
               title="Close"
               onPress={() => setAboutOpen(false)}
-              style={{ width: '100%', marginTop: 18 }}
+              style={{ width: '100%', marginTop: 14 }}
             />
-          </Card>
+          </View>
         </View>
       </Modal>
-    </Screen>
+    </SafeAreaView>
+  );
+}
+
+export function ChangePasswordScreen({ navigation }) {
+  const { width } = useWindowDimensions();
+  const isCompact = width < 375;
+  const horizontalPad = width < 365 ? 12 : 16;
+  const tabletMaxWidth = width >= 640 ? 640 : undefined;
+
+  const [currentPass, setCurrentPass] = useState('');
+  const [newPass, setNewPass] = useState('');
+  const [confirmPass, setConfirmPass] = useState('');
+  const [showCurrent, setShowCurrent] = useState(false);
+  const [showNew, setShowNew] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const [feedback, setFeedback] = useState('');
+
+  const handleUpdatePassword = async () => {
+    setError('');
+    setFeedback('');
+
+    if (!currentPass) {
+      setError('Please enter your current password.');
+      return;
+    }
+    if (!newPass || newPass.length < 6) {
+      setError('New password must be at least 6 characters.');
+      return;
+    }
+    if (newPass === currentPass) {
+      setError('New password must be different from your current password.');
+      return;
+    }
+    if (newPass !== confirmPass) {
+      setError('New password and confirm password do not match.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      if (isRemoteToken(getAuthToken())) {
+        try {
+          await api.changePassword(currentPass, newPass);
+        } catch (err) {
+          if (err?.status && err.status < 500) {
+            setError(err.message);
+            return;
+          }
+        }
+      }
+      const localRes = await changeOfflinePassword(currentPass, newPass);
+      if (localRes?.error && !isRemoteToken(getAuthToken())) {
+        setError(localRes.error);
+        return;
+      }
+
+      setCurrentPass('');
+      setNewPass('');
+      setConfirmPass('');
+      setFeedback('Admin password updated successfully.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <SafeAreaView style={styles.profileSafe} edges={['top']}>
+      <View style={styles.profileHeader}>
+        <ProfileHeaderArtwork compact={isCompact} />
+        <View style={[styles.profileHeaderRow, { paddingHorizontal: horizontalPad }]}>
+          <Pressable
+            onPress={() => navigation.goBack()}
+            style={({ pressed }) => [
+              styles.profileBackBtn,
+              isCompact && { width: 38, height: 38, borderRadius: 11 },
+              pressed && { opacity: 0.85, transform: [{ scale: 0.96 }] },
+            ]}
+            accessibilityLabel="Go back"
+          >
+            <ArrowLeft size={isCompact ? 18 : 20} color="#FFFFFF" strokeWidth={2.5} />
+          </Pressable>
+          <View style={styles.profileHeaderTitles}>
+            <Text
+              style={[styles.profileHeaderTitle, isCompact && { fontSize: 19 }]}
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.15}
+            >
+              Change Password
+            </Text>
+            <Text
+              style={[styles.profileHeaderSub, isCompact && { fontSize: 12 }]}
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.15}
+            >
+              Keep your admin account secure
+            </Text>
+          </View>
+        </View>
+        <View style={styles.profileHeaderAccentBar} />
+      </View>
+
+      <ScrollView
+        style={{ flex: 1, backgroundColor: '#F3F5FC' }}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{
+          paddingHorizontal: horizontalPad,
+          paddingTop: 16,
+          paddingBottom: 28,
+          maxWidth: tabletMaxWidth,
+          width: '100%',
+          alignSelf: 'center',
+        }}
+      >
+        <ToastBanner message={feedback} onDismiss={() => setFeedback('')} />
+        {error ? <ToastBanner message={error} tone="danger" onDismiss={() => setError('')} /> : null}
+
+        <View style={styles.sectionWhiteCard}>
+          <View style={styles.cardSectionHead}>
+            <View style={styles.navyCircleBadge}>
+              <KeyRound size={15} color="#FFFFFF" strokeWidth={2.3} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.cardSectionTitle}>Password Credentials</Text>
+              <Text style={styles.secRowSub}>Use at least 6 characters for security</Text>
+            </View>
+          </View>
+
+          <View style={{ gap: 14, marginTop: 16 }}>
+            <View>
+              <Text style={styles.pwdFieldLabel}>Current Password</Text>
+              <View style={styles.pwdInputBox}>
+                <LockKeyhole size={16} color="#64748B" strokeWidth={2.2} />
+                <TextInput
+                  style={styles.pwdInput}
+                  value={currentPass}
+                  onChangeText={setCurrentPass}
+                  secureTextEntry={!showCurrent}
+                  placeholder="Enter current password"
+                  placeholderTextColor="#94A3B8"
+                  autoCapitalize="none"
+                />
+                <Pressable
+                  onPress={() => setShowCurrent((v) => !v)}
+                  hitSlop={8}
+                  accessibilityLabel={showCurrent ? 'Hide current password' : 'Show current password'}
+                >
+                  {showCurrent ? (
+                    <EyeOff size={18} color="#64748B" />
+                  ) : (
+                    <Eye size={18} color="#64748B" />
+                  )}
+                </Pressable>
+              </View>
+            </View>
+
+            <View>
+              <Text style={styles.pwdFieldLabel}>New Password</Text>
+              <View style={styles.pwdInputBox}>
+                <KeyRound size={16} color="#64748B" strokeWidth={2.2} />
+                <TextInput
+                  style={styles.pwdInput}
+                  value={newPass}
+                  onChangeText={setNewPass}
+                  secureTextEntry={!showNew}
+                  placeholder="Minimum 6 characters"
+                  placeholderTextColor="#94A3B8"
+                  autoCapitalize="none"
+                />
+                <Pressable
+                  onPress={() => setShowNew((v) => !v)}
+                  hitSlop={8}
+                  accessibilityLabel={showNew ? 'Hide new password' : 'Show new password'}
+                >
+                  {showNew ? (
+                    <EyeOff size={18} color="#64748B" />
+                  ) : (
+                    <Eye size={18} color="#64748B" />
+                  )}
+                </Pressable>
+              </View>
+            </View>
+
+            <View>
+              <Text style={styles.pwdFieldLabel}>Confirm New Password</Text>
+              <View style={styles.pwdInputBox}>
+                <ShieldCheck size={16} color="#64748B" strokeWidth={2.2} />
+                <TextInput
+                  style={styles.pwdInput}
+                  value={confirmPass}
+                  onChangeText={setConfirmPass}
+                  secureTextEntry={!showConfirm}
+                  placeholder="Re-enter new password"
+                  placeholderTextColor="#94A3B8"
+                  autoCapitalize="none"
+                />
+                <Pressable
+                  onPress={() => setShowConfirm((v) => !v)}
+                  hitSlop={8}
+                  accessibilityLabel={showConfirm ? 'Hide confirm password' : 'Show confirm password'}
+                >
+                  {showConfirm ? (
+                    <EyeOff size={18} color="#64748B" />
+                  ) : (
+                    <Eye size={18} color="#64748B" />
+                  )}
+                </Pressable>
+              </View>
+            </View>
+
+            <Button
+              title={submitting ? 'Updating Password...' : 'Update Password'}
+              icon={CheckCircle2}
+              loading={submitting}
+              onPress={handleUpdatePassword}
+              style={{ marginTop: 4 }}
+            />
+          </View>
+        </View>
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
 export function SettingsScreen({ navigation }) {
+  const { width } = useWindowDimensions();
+  const stackFields = width < 380;
   const {
     courtSettings,
     updateCourtSettings,
@@ -1255,8 +2225,10 @@ export function SettingsScreen({ navigation }) {
 
       <Text style={styles.group}>COURT CONFIGURATION</Text>
       <Card>
-        <View style={styles.courtFixedBadge}>
-          <Text style={styles.courtFixedText}>Active Facility: 1 Badminton Court</Text>
+        <View style={[styles.courtFixedBadge, { flexWrap: 'wrap', gap: 8 }]}>
+          <Text style={[styles.courtFixedText, { flexShrink: 1 }]} maxFontSizeMultiplier={1.15}>
+            Active Facility: 1 Badminton Court
+          </Text>
           <Badge value="Confirmed" />
         </View>
 
@@ -1266,29 +2238,29 @@ export function SettingsScreen({ navigation }) {
           value={courtName}
           onChangeText={setCourtName}
         />
-        <View style={styles.twoFields}>
+        <View style={[styles.twoFields, stackFields && { flexDirection: 'column', gap: 0 }]}>
           <Input
             label="Opening Time"
             icon={Clock3}
             value={opening}
             onChangeText={setOpening}
-            containerStyle={{ flex: 1 }}
+            containerStyle={stackFields ? undefined : { flex: 1 }}
           />
           <Input
             label="Closing Time"
             icon={Clock3}
             value={closing}
             onChangeText={setClosing}
-            containerStyle={{ flex: 1 }}
+            containerStyle={stackFields ? undefined : { flex: 1 }}
           />
         </View>
-        <View style={styles.twoFields}>
+        <View style={[styles.twoFields, stackFields && { flexDirection: 'column', gap: 0 }]}>
           <Input
             label="Slot Duration"
             icon={CalendarDays}
             value={duration}
             onChangeText={setDuration}
-            containerStyle={{ flex: 1 }}
+            containerStyle={stackFields ? undefined : { flex: 1 }}
           />
           <Input
             label="Price / Hour (₹)"
@@ -1296,7 +2268,7 @@ export function SettingsScreen({ navigation }) {
             value={price}
             onChangeText={setPrice}
             keyboardType="numeric"
-            containerStyle={{ flex: 1 }}
+            containerStyle={stackFields ? undefined : { flex: 1 }}
           />
         </View>
         <Input
@@ -1730,90 +2702,637 @@ const styles = StyleSheet.create({
   notifTime: { color: colors.subtle, fontSize: 10, fontWeight: '700' },
   unreadDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.red },
 
-  periodRow: { flexDirection: 'row', gap: 8, marginBottom: 14 },
-  reportHero: {
-    backgroundColor: colors.navy,
-    borderRadius: 20,
-    padding: 18,
+  repFilterRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 14,
+  },
+  repFilterBtn: {
+    flex: 1,
+    height: 42,
+    borderRadius: 999,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E5EAF5',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
     ...shadow,
   },
-  reportHeroHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
-  reportHeroEyebrow: { color: 'rgba(255,255,255,0.72)', fontSize: 10, fontWeight: '800', letterSpacing: 1.2 },
-  reportHeroAmount: { color: colors.white, fontSize: 30, fontWeight: '900', marginTop: 4 },
-  growthBadge: {
+  repFilterBtnActive: {
+    backgroundColor: '#E51E2A',
+    borderColor: '#E51E2A',
+  },
+  repFilterText: {
+    color: '#10234A',
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  repFilterTextActive: {
+    color: '#FFFFFF',
+  },
+  repLoadingBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginBottom: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E8EDF8',
+  },
+  repLoadingText: {
+    color: '#64748B',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  repSummaryStack: {
+    gap: 11,
+  },
+  repSummaryCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#E8EDF8',
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    ...shadow,
+  },
+  repSummaryIconCircle: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  repSummaryCenter: {
+    flex: 1,
+    minWidth: 0,
+  },
+  repSummaryLabel: {
+    color: '#64748B',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  repSummaryAmount: {
+    color: '#10234A',
+    fontSize: 24,
+    fontWeight: '900',
+    marginTop: 2,
+    letterSpacing: -0.3,
+  },
+  repSummaryDivider: {
+    width: 1,
+    height: 36,
+    backgroundColor: '#E8EDF8',
+  },
+  repTrendCol: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    minWidth: 74,
+  },
+  repTrendPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    alignSelf: 'flex-start',
-    backgroundColor: colors.white,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 99,
-    marginTop: 6,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
   },
-  growthBadgeText: { color: colors.success, fontSize: 11, fontWeight: '800' },
-  reportHeroIcon: {
-    width: 46,
-    height: 46,
-    borderRadius: 15,
-    backgroundColor: 'rgba(255,255,255,0.16)',
+  repTrendPct: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  repTrendSub: {
+    color: '#64748B',
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: 4,
+  },
+  repGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: 10,
+    marginTop: 14,
+  },
+  repGridCard: {
+    width: '48.6%',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: '#E8EDF8',
+    paddingHorizontal: 12,
+    paddingVertical: 13,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    ...shadow,
+  },
+  repGridIconCircle: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  chartBox: { marginTop: 14 },
-
-  revTriplet: { flexDirection: 'row', gap: 8, marginTop: 12 },
-  revMini: { flex: 1, padding: 12, alignItems: 'center' },
-  revMiniLbl: { color: colors.muted, fontSize: 10, fontWeight: '700' },
-  revMiniVal: { color: colors.navy, fontSize: 14, fontWeight: '900', marginTop: 3 },
-
-  reportGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10, marginTop: 12 },
-  reportStat: { width: '48.2%', padding: 14 },
-  statIconWrap: { width: 36, height: 36, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
-  reportVal: { color: colors.navy, fontSize: 20, fontWeight: '900', marginTop: 10 },
-  reportLbl: { color: colors.muted, fontSize: 11, fontWeight: '700', marginTop: 2 },
-
-  sectionTitle: { color: colors.navy, fontSize: 16, fontWeight: '800', marginTop: 20, marginBottom: 10 },
-  progressHead: { flexDirection: 'row', justifyContent: 'space-between' },
-  progressLabel: { color: colors.navy, fontSize: 12, fontWeight: '700' },
-  progressValue: { color: colors.navy, fontSize: 12, fontWeight: '900' },
-  sourceSplit: {
-    marginTop: 4,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+  repGridLabel: {
+    color: '#64748B',
+    fontSize: 11.5,
+    fontWeight: '700',
   },
-  sourceTitle: { color: colors.muted, fontSize: 12, fontWeight: '700' },
-  sourceBadges: { flexDirection: 'row', gap: 6 },
-
-  profileBanner: { alignItems: 'center', paddingVertical: 20 },
-  profileAvatar: {
+  repGridVal: {
+    color: '#10234A',
+    fontSize: 20,
+    fontWeight: '900',
+    marginTop: 2,
+  },
+  repPendingCount: {
+    color: '#D97706',
+    fontSize: 10.5,
+    fontWeight: '700',
+    marginTop: 1,
+  },
+  repExportCard: {
+    marginTop: 14,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: '#E8EDF8',
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    ...shadow,
+  },
+  repExportIconWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: '#EEF2FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  repExportText: {
+    color: '#10234A',
+    fontSize: 14.5,
+    fontWeight: '800',
+  },
+  repExportPeriodBadge: {
+    backgroundColor: '#F4F6FC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  repExportPeriodText: {
+    color: '#10234A',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  profileSafe: { flex: 1, backgroundColor: '#10234A' },
+  profileHeader: {
+    backgroundColor: '#10234A',
+    paddingTop: 10,
+    paddingBottom: 0,
+    overflow: 'hidden',
+  },
+  profileArtWrap: {
+    position: 'absolute',
+    right: -4,
+    top: 0,
+  },
+  profileHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingBottom: 14,
+  },
+  profileBackBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 13,
+    backgroundColor: '#E51E2A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...shadow,
+  },
+  profileHeaderTitles: { flex: 1, paddingRight: 88 },
+  profileHeaderTitle: {
+    color: '#FFFFFF',
+    fontSize: 21,
+    fontWeight: '900',
+    letterSpacing: -0.3,
+  },
+  profileHeaderSub: {
+    color: '#CBD5E1',
+    fontSize: 12.5,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  profileHeaderAccentBar: {
+    height: 5,
+    backgroundColor: '#E51E2A',
+    borderTopLeftRadius: 8,
+    borderTopRightRadius: 8,
+    opacity: 0.92,
+  },
+  heroProfileCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: '#E8EDF8',
+    paddingTop: 22,
+    paddingBottom: 20,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+    overflow: 'hidden',
+    ...shadow,
+  },
+  cornerRedTopLeft: {
+    position: 'absolute',
+    top: -36,
+    left: -46,
+    width: 118,
+    height: 62,
+    backgroundColor: 'rgba(229, 30, 42, 0.14)',
+    transform: [{ rotate: '-32deg' }],
+  },
+  cornerNavyTopLeft: {
+    position: 'absolute',
+    top: -18,
+    left: -40,
+    width: 82,
+    height: 22,
+    backgroundColor: '#10234A',
+    transform: [{ rotate: '-32deg' }],
+  },
+  cornerRedBottomRight: {
+    position: 'absolute',
+    bottom: -24,
+    right: -34,
+    width: 122,
+    height: 32,
+    backgroundColor: '#E51E2A',
+    transform: [{ rotate: '-32deg' }],
+  },
+  cornerNavyBottomRight: {
+    position: 'absolute',
+    bottom: -36,
+    right: -28,
+    width: 110,
+    height: 22,
+    backgroundColor: '#10234A',
+    transform: [{ rotate: '-32deg' }],
+  },
+  heroEditBtn: {
+    position: 'absolute',
+    top: 14,
+    right: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#EFF4FF',
+    borderWidth: 1,
+    borderColor: '#DCE5FB',
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 11,
+    zIndex: 4,
+  },
+  heroEditBtnActive: {
+    backgroundColor: '#FFF1F2',
+    borderColor: '#FECDD3',
+  },
+  heroEditText: {
+    color: '#10234A',
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  heroAvatarRing: {
+    width: 90,
+    height: 90,
+    borderRadius: 45,
+    backgroundColor: '#FFF1F2',
+    borderWidth: 2,
+    borderColor: '#FECDD3',
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  heroAvatarCircle: {
     width: 78,
     height: 78,
-    borderRadius: 26,
-    backgroundColor: colors.lightRed,
-    borderWidth: 2,
-    borderColor: colors.redBorder,
+    borderRadius: 39,
+    backgroundColor: '#E51E2A',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  profileInitials: { color: colors.red, fontSize: 26, fontWeight: '900' },
-  profileName: { color: colors.navy, fontSize: 20, fontWeight: '900', marginTop: 10 },
-  profileRole: { color: colors.muted, fontSize: 12, fontWeight: '600', marginTop: 2 },
-  rolePill: {
+  heroAvatarInitials: {
+    color: '#FFFFFF',
+    fontSize: 27,
+    fontWeight: '900',
+    letterSpacing: 0.6,
+  },
+  heroShieldBadge: {
+    position: 'absolute',
+    bottom: 2,
+    right: 2,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: '#10234A',
+    borderWidth: 2.5,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroAdminName: {
+    color: '#10234A',
+    fontSize: 20,
+    fontWeight: '900',
+    marginTop: 12,
+    textAlign: 'center',
+  },
+  heroAdminRole: {
+    color: '#64748B',
+    fontSize: 13,
+    fontWeight: '600',
+    marginTop: 3,
+    textAlign: 'center',
+  },
+  accessBadgePill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    backgroundColor: colors.successSoft,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 99,
-    marginTop: 12,
+    gap: 7,
+    backgroundColor: '#E6F9ED',
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: 999,
+    marginTop: 13,
+    maxWidth: '100%',
   },
-  rolePillText: { color: colors.success, fontSize: 11, fontWeight: '800' },
+  accessCheckDot: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: '#16A34A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  accessBadgeText: {
+    color: '#15803D',
+    fontSize: 12,
+    fontWeight: '800',
+    flexShrink: 1,
+  },
+  sectionWhiteCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: '#E8EDF8',
+    padding: 16,
+    ...shadow,
+  },
+  cardSectionHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  navyCircleBadge: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#10234A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cardSectionTitle: {
+    color: '#10234A',
+    fontSize: 15.5,
+    fontWeight: '900',
+  },
+  infoRowItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingVertical: 13,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  infoRowLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flexShrink: 0,
+  },
+  infoRowLabel: {
+    color: '#64748B',
+    fontSize: 13.5,
+    fontWeight: '600',
+  },
+  infoRowValue: {
+    color: '#10234A',
+    fontSize: 14,
+    fontWeight: '800',
+    textAlign: 'right',
+    flex: 1,
+  },
+  readonlyEmailBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 14,
+  },
+  readonlyEmailLabel: { color: '#64748B', fontSize: 11, fontWeight: '700' },
+  readonlyEmailVal: { color: '#10234A', fontSize: 13.5, fontWeight: '800', marginTop: 1 },
+  editActionsRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  editCancelBtn: {
+    flex: 1,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  editCancelText: { color: '#475569', fontSize: 13.5, fontWeight: '800' },
+  editSaveBtn: {
+    flex: 1.4,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: '#E51E2A',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  editSaveText: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '800' },
+  secActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#F4F7FF',
+    borderRadius: 16,
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderColor: '#E8EFFC',
+  },
+  secIconWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  secRowTitle: { color: '#10234A', fontSize: 14.5, fontWeight: '800' },
+  secRowSub: { color: '#64748B', fontSize: 12, fontWeight: '600', marginTop: 1 },
+  logoutCardBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#FFF3F4',
+    borderWidth: 1,
+    borderColor: '#FAD2D6',
+    borderRadius: 20,
+    paddingVertical: 14,
+    paddingHorizontal: 15,
+  },
+  logoutIconBox: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: '#FFE4E6',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  logoutCardTitle: { color: '#E51E2A', fontSize: 15.5, fontWeight: '900' },
+  logoutCardSub: { color: '#64748B', fontSize: 12, fontWeight: '600', marginTop: 1 },
+  confirmDialogCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    padding: 22,
+    alignItems: 'center',
+    width: '100%',
+    maxWidth: 380,
+    alignSelf: 'center',
+    ...shadow,
+  },
+  confirmDialogIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 18,
+    backgroundColor: '#FFF1F2',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  confirmDialogTitle: {
+    color: '#10234A',
+    fontSize: 17.5,
+    fontWeight: '900',
+    textAlign: 'center',
+  },
+  confirmDialogSub: {
+    color: '#64748B',
+    fontSize: 13,
+    lineHeight: 19,
+    textAlign: 'center',
+    marginTop: 8,
+  },
+  confirmDialogBtns: {
+    flexDirection: 'row',
+    gap: 10,
+    width: '100%',
+    marginTop: 18,
+  },
+  dialogCancelBtn: {
+    flex: 1,
+    height: 46,
+    borderRadius: 13,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dialogCancelText: { color: '#10234A', fontSize: 14, fontWeight: '800' },
+  dialogConfirmBtn: {
+    flex: 1,
+    height: 46,
+    borderRadius: 13,
+    backgroundColor: '#E51E2A',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  dialogConfirmText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
+  aboutDetailList: {
+    width: '100%',
+    marginTop: 14,
+    backgroundColor: '#F8FAFF',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingHorizontal: 14,
+  },
+  aboutDetailRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  aboutDetailKey: { color: '#64748B', fontSize: 12, fontWeight: '700' },
+  aboutDetailVal: { color: '#10234A', fontSize: 12.5, fontWeight: '800', flexShrink: 1, textAlign: 'right' },
+  pwdFieldLabel: {
+    color: '#10234A',
+    fontSize: 12.5,
+    fontWeight: '800',
+    marginBottom: 6,
+  },
+  pwdInputBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#F8FAFF',
+    borderWidth: 1,
+    borderColor: '#DCE5FB',
+    borderRadius: 13,
+    paddingHorizontal: 12,
+    height: 48,
+  },
+  pwdInput: {
+    flex: 1,
+    color: '#10234A',
+    fontSize: 14,
+    fontWeight: '600',
+    paddingVertical: 8,
+  },
 
   courtFixedBadge: {
     flexDirection: 'row',
@@ -1866,30 +3385,4 @@ const styles = StyleSheet.create({
   },
   langItemActive: { borderColor: colors.red, backgroundColor: colors.lightRed },
   langText: { color: colors.navy, fontSize: 14, fontWeight: '700' },
-  expenseHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 20,
-    marginBottom: 10,
-  },
-  addExpensePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: colors.red,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: 11,
-  },
-  addExpenseText: { color: colors.white, fontSize: 11.5, fontWeight: '800' },
-  expenseRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingVertical: 11,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  expenseAmt: { color: colors.danger, fontSize: 13.5, fontWeight: '900' },
 });

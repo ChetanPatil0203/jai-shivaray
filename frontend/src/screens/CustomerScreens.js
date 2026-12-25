@@ -418,8 +418,11 @@ export function CustomersScreen({ navigation, route }) {
 
           {/* Price + Single Red View Button */}
           <View style={styles.cardFooterRow}>
-            <View style={styles.priceBlock}>
-              <Text style={styles.priceBig} maxFontSizeMultiplier={1.15}>
+            <View style={[styles.priceBlock, { flex: 1, minWidth: 0, flexWrap: 'wrap' }]}>
+              <Text
+                style={[styles.priceBig, isSmallPhone && { fontSize: 18 }]}
+                maxFontSizeMultiplier={1.15}
+              >
                 ₹{Number(pass.monthlyFee || 0).toLocaleString('en-IN')}
               </Text>
               <Text style={styles.priceUnit} maxFontSizeMultiplier={1.1}>
@@ -431,7 +434,11 @@ export function CustomersScreen({ navigation, route }) {
 
             <Pressable
               onPress={() => navigation.navigate('PassDetails', { id: pass.id })}
-              style={({ pressed }) => [styles.redViewBtn, pressed && { opacity: 0.88 }]}
+              style={({ pressed }) => [
+                styles.redViewBtn,
+                isSmallPhone && { paddingHorizontal: 17 },
+                pressed && { opacity: 0.88 },
+              ]}
               accessibilityLabel={`View monthly pass ${pass.id}`}
             >
               <Eye size={15} color="#FFFFFF" strokeWidth={2.4} />

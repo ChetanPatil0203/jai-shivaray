@@ -30,7 +30,7 @@ import {
   registerAuthenticatedDeviceForPush,
   unregisterDeviceOnLogout,
 } from '../services/pushNotifications';
-import { navigateToBookingDetails } from '../navigation/RootNavigator';
+import { navigateToBookingDetails } from '../navigation/navRef';
 import { normalizeDateKey, toDateKey } from '../utils/dates';
 
 function addDaysToDateKey(dateKey, days) {
@@ -1203,27 +1203,54 @@ export function AppProvider({ children }) {
   }, [scheduleAutoSync]);
 
   const updateAdminProfile = useCallback(
-    (updates) => {
-      setAdminProfile((current) => {
-        const nextName = (updates.name ?? current.name).trim() || current.name;
-        const initials = nextName
+    async (updates = {}) => {
+      const current = latestStateRef.current.adminProfile || DEFAULT_ADMIN_PROFILE;
+      const nextName = String(updates.name ?? current.name ?? '').trim() || current.name;
+      const nextPhone = String(updates.phone ?? current.phone ?? '').trim();
+      const computeIni = (full) =>
+        full
           .split(' ')
           .filter(Boolean)
           .slice(0, 2)
           .map((p) => p[0].toUpperCase())
           .join('');
-        const next = {
-          ...current,
-          ...updates,
-          name: nextName,
-          initials: initials || current.initials,
-        };
-        if (updates.phone) {
-          updateOfflineAdminPhone(next.phone);
+
+      if (isRemoteToken(getAuthToken())) {
+        try {
+          const res = await api.updateProfile({ name: nextName, phone: nextPhone });
+          if (res?.admin) {
+            setAdminProfile((prev) => ({
+              ...prev,
+              ...res.admin,
+              initials: res.admin.initials || computeIni(res.admin.name || nextName) || prev.initials,
+            }));
+            if (res.admin.phone) {
+              updateOfflineAdminPhone(res.admin.phone);
+            }
+            setPendingSync(false);
+            return { admin: res.admin };
+          }
+        } catch (err) {
+          if (err?.status && err.status < 500) {
+            return { error: err.message };
+          }
         }
-        return next;
-      });
+      }
+
+      const initials = computeIni(nextName) || current.initials;
+      const nextLocal = {
+        ...current,
+        ...updates,
+        name: nextName,
+        phone: nextPhone,
+        initials,
+      };
+      setAdminProfile(nextLocal);
+      if (nextPhone) {
+        updateOfflineAdminPhone(nextPhone);
+      }
       scheduleAutoSync();
+      return { admin: nextLocal };
     },
     [scheduleAutoSync],
   );
