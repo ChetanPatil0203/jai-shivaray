@@ -144,6 +144,10 @@ async function getPublicSlots(dateInput) {
     'SELECT time_slot, reason FROM blocked_slots WHERE slot_date = ?',
     [dateKey],
   );
+  const [membershipRows] = await pool.query(
+    "SELECT time_slot, plan_name FROM memberships WHERE status = 'Active' AND start_date <= ? AND end_date >= ?",
+    [dateKey, dateKey],
+  );
   const [[settingsRow]] = await pool.query('SELECT price_per_hour FROM court_settings WHERE id = 1');
   const pricePerHour = Number(settingsRow?.price_per_hour ?? 300);
 
@@ -155,11 +159,20 @@ async function getPublicSlots(dateInput) {
   const slots = BASE_TIME_SLOTS.map((base) => {
     const isBooked = bookingRows.some((b) => doTimeSlotsOverlap(b.time_slot, base.time));
     const blockReason = blockMap[base.time] || '';
+    const activeMembership = membershipRows.find((m) => doTimeSlotsOverlap(m.time_slot, base.time));
     const isPastSlot = isPastDate || (dateKey === todayKey && base.hour <= currentHour);
 
     let status = 'Available';
-    if (isBooked) status = 'Booked';
-    else if (blockReason) status = 'Blocked';
+    let effectiveBlockReason = '';
+    if (isBooked) {
+      status = 'Booked';
+    } else if (blockReason) {
+      status = 'Blocked';
+      effectiveBlockReason = blockReason || 'Court Reserved';
+    } else if (activeMembership) {
+      status = 'Blocked';
+      effectiveBlockReason = 'Monthly Pass Reserved';
+    }
 
     return {
       index: base.index,
@@ -170,7 +183,7 @@ async function getPublicSlots(dateInput) {
       status,
       isPast: isPastSlot,
       selectable: status === 'Available' && !isPastSlot,
-      blockReason: status === 'Blocked' ? blockReason || 'Court Reserved' : '',
+      blockReason: effectiveBlockReason,
     };
   });
 
@@ -295,6 +308,21 @@ async function createCustomerBooking({
       throw new AppError(
         409,
         `${blockedSlot.time} is blocked by court management. Please choose another slot.`,
+      );
+    }
+
+    const [membershipRows] = await conn.query(
+      "SELECT id, time_slot FROM memberships WHERE status = 'Active' AND start_date <= ? AND end_date >= ? FOR UPDATE",
+      [dateKey, dateKey],
+    );
+    const membershipSlot = matchedSlots.find((s) =>
+      membershipRows.some((m) => doTimeSlotsOverlap(m.time_slot, s.time)),
+    );
+    if (membershipSlot) {
+      await conn.rollback();
+      throw new AppError(
+        409,
+        `${membershipSlot.time} is reserved for a Monthly Pass holder. Please choose another slot.`,
       );
     }
 
@@ -878,6 +906,15 @@ async function rescheduleCustomerBooking(phoneDigits, bookingId, { date, time } 
     if (blockedRows.length > 0) {
       await conn.rollback();
       throw new AppError(409, 'Selected new slot is blocked by court management.');
+    }
+
+    const [membershipRows] = await conn.query(
+      "SELECT id, time_slot FROM memberships WHERE status = 'Active' AND start_date <= ? AND end_date >= ? FOR UPDATE",
+      [nextDateKey, nextDateKey],
+    );
+    if (membershipRows.some((m) => doTimeSlotsOverlap(m.time_slot, matchedSlot.time))) {
+      await conn.rollback();
+      throw new AppError(409, 'Selected new slot is reserved for a Monthly Pass holder.');
     }
 
     await conn.query('UPDATE bookings SET booking_date = ?, time_slot = ? WHERE id = ?', [

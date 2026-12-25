@@ -13,7 +13,7 @@ import DashboardScreen from '../screens/DashboardScreen';
 import { AddBookingScreen, BookingDetailsScreen, BookingsScreen } from '../screens/BookingScreens';
 import { BlockSlotScreen, CalendarScreen, SlotsScreen } from '../screens/SlotScreens';
 import { PaymentDetailsScreen, PaymentsScreen } from '../screens/PaymentScreens';
-import { CustomerDetailsScreen, CustomersScreen } from '../screens/CustomerScreens';
+import { CustomerDetailsScreen, CustomersScreen, PassDetailsScreen } from '../screens/CustomerScreens';
 import {
   MoreScreen,
   NotificationsScreen,
@@ -229,6 +229,7 @@ export default function RootNavigator() {
       <Stack.Screen name="PaymentDetails" component={PaymentDetailsScreen} />
       <Stack.Screen name="Customers" component={CustomersScreen} />
       <Stack.Screen name="CustomerDetails" component={CustomerDetailsScreen} />
+      <Stack.Screen name="PassDetails" component={PassDetailsScreen} />
       <Stack.Screen name="Notifications" component={NotificationsScreen} />
       <Stack.Screen name="Reports" component={ReportsScreen} />
       <Stack.Screen name="Profile" component={ProfileScreen} />

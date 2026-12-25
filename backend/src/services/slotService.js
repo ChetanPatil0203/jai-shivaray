@@ -4,6 +4,7 @@ const {
   doTimeSlotsOverlap,
   makeId,
   mapBooking,
+  mapMembership,
   normalizeDateKey,
 } = require('../db/mappers');
 const AppError = require('../utils/AppError');
@@ -18,6 +19,10 @@ async function getSlotsForDate(dateInput = 'Today') {
     'SELECT * FROM blocked_slots WHERE slot_date = ?',
     [dateKey],
   );
+  const [membershipRows] = await pool.query(
+    "SELECT * FROM memberships WHERE status = 'Active' AND start_date <= ? AND end_date >= ?",
+    [dateKey, dateKey],
+  );
 
   const blockMap = {};
   for (const r of blockedRows) blockMap[r.time_slot] = r.reason;
@@ -25,9 +30,17 @@ async function getSlotsForDate(dateInput = 'Today') {
   const slots = BASE_TIME_SLOTS.map((base) => {
     const bookingRow = bookingRows.find((b) => doTimeSlotsOverlap(b.time_slot, base.time));
     const blockReason = blockMap[base.time] || '';
+    const membershipRow = membershipRows.find((m) => doTimeSlotsOverlap(m.time_slot, base.time));
     let status = 'Available';
-    if (bookingRow) status = 'Booked';
-    else if (blockReason) status = 'Blocked';
+    let effectiveBlockReason = blockReason;
+    if (bookingRow) {
+      status = 'Booked';
+    } else if (blockReason) {
+      status = 'Blocked';
+    } else if (membershipRow) {
+      status = 'Blocked';
+      effectiveBlockReason = `Monthly Pass · ${membershipRow.customer_name}`;
+    }
 
     return {
       ...base,
@@ -36,7 +49,8 @@ async function getSlotsForDate(dateInput = 'Today') {
       court: 'Court 1',
       status,
       booking: bookingRow ? mapBooking(bookingRow) : null,
-      blockReason,
+      membership: !bookingRow && !blockReason && membershipRow ? mapMembership(membershipRow) : null,
+      blockReason: effectiveBlockReason,
     };
   });
 

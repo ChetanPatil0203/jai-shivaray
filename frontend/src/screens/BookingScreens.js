@@ -1480,6 +1480,7 @@ export function AddBookingScreen({ route, navigation }) {
         const available = fitsInDay && covered.every((s) => s.status === 'Available');
         let stateLabel = 'Available';
         if (!fitsInDay) stateLabel = 'Closes 11 PM';
+        else if (slot.status === 'Passed') stateLabel = 'Time Passed';
         else if (slot.status !== 'Available') stateLabel = slot.status;
         else if (!available) stateLabel = 'Next hr busy';
 

@@ -156,6 +156,7 @@ function mapCustomer(row) {
     lastVisit: row.last_visit,
     favoriteSlot: row.favorite_slot,
     tier: row.tier,
+    createdAt: row.created_at || null,
   };
 }
 
@@ -252,6 +253,7 @@ function mapMembership(row) {
     status: computedStatus,
     payment: row.payment_status,
     method: row.payment_method,
+    createdAt: row.created_at || null,
   };
 }
 

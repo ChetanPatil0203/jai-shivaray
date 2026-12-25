@@ -394,6 +394,7 @@ export function Badge({ value, style }) {
     Expired: [colors.dangerSoft, colors.danger, colors.dangerBorder],
     Blocked: [colors.warningSoft, '#B45309', colors.warningBorder],
     Booked: [colors.lightRed, colors.red, colors.redBorder],
+    Passed: ['#EEF1F6', '#64748B', '#DCE2EC'],
     Manual: ['#EEF2FA', colors.navy, '#D7E0F2'],
     'VIP Player': ['#FEF6E6', '#B45309', '#FDE0A6'],
     Regular: [colors.lightRed, colors.red, colors.redBorder],

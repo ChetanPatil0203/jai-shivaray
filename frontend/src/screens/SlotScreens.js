@@ -67,6 +67,8 @@ const SLOT_THEME = {
   bookedText: '#E7192D',
   blockedBg: '#FFF2D9',
   blockedText: '#D97706',
+  passedBg: '#EEF1F6',
+  passedText: '#64748B',
   border: '#E8ECF4',
 };
 
@@ -605,19 +607,24 @@ export function SlotsScreen({ navigation, route }) {
                       {section.items.map((slot) => {
                         const isBooked = slot.status === 'Booked';
                         const isBlocked = slot.status === 'Blocked';
+                        const isPassed = slot.status === 'Passed';
                         const pillBg = isBooked
                           ? SLOT_THEME.bookedBg
                           : isBlocked
                             ? SLOT_THEME.blockedBg
-                            : SLOT_THEME.availableBg;
+                            : isPassed
+                              ? SLOT_THEME.passedBg
+                              : SLOT_THEME.availableBg;
                         const pillColor = isBooked
                           ? SLOT_THEME.bookedText
                           : isBlocked
                             ? SLOT_THEME.blockedText
-                            : SLOT_THEME.availableText;
+                            : isPassed
+                              ? SLOT_THEME.passedText
+                              : SLOT_THEME.availableText;
                         const StatusIcon = isBlocked
                           ? LockKeyhole
-                          : isBooked
+                          : isBooked || isPassed
                             ? Clock3
                             : CheckCircle2;
 
@@ -629,6 +636,7 @@ export function SlotsScreen({ navigation, route }) {
                               styles.slotCard,
                               isBooked && styles.slotCardBookedBorder,
                               isBlocked && styles.slotCardBlockedBorder,
+                              isPassed && styles.slotCardPassed,
                               pressed && { opacity: 0.88 },
                             ]}
                           >
@@ -638,7 +646,10 @@ export function SlotsScreen({ navigation, route }) {
                                 adjustsFontSizeToFit
                                 minimumFontScale={0.76}
                                 maxFontSizeMultiplier={1.12}
-                                style={styles.slotCardTime}
+                                style={[
+                                  styles.slotCardTime,
+                                  isPassed && { color: SLOT_THEME.passedText },
+                                ]}
                               >
                                 {slot.time}
                               </Text>
@@ -657,7 +668,9 @@ export function SlotsScreen({ navigation, route }) {
                                   ? slot.booking?.customer || 'Booked'
                                   : isBlocked
                                     ? slot.blockReason || 'Blocked'
-                                    : `Open • ₹${courtSettings.pricePerHour}`}
+                                    : isPassed
+                                      ? 'Time passed'
+                                      : `Open • ₹${courtSettings.pricePerHour}`}
                               </Text>
 
                               <View style={[styles.slotStatusBadge, { backgroundColor: pillBg }]}>
@@ -1042,15 +1055,46 @@ export function SlotsScreen({ navigation, route }) {
                   </Text>
                 </View>
 
+                {activeSlot?.membership ? (
+                  <>
+                    <Text style={{ color: SLOT_THEME.muted, fontSize: 12.5, fontWeight: '600' }}>
+                      Reserved by {activeSlot.membership.planName} ({activeSlot.membership.startDate} →{' '}
+                      {activeSlot.membership.endDate}).
+                    </Text>
+                    <Button
+                      title="Manage Monthly Pass"
+                      icon={UserRound}
+                      onPress={() => {
+                        setActiveSlot(null);
+                        navigation.navigate('Customers', { tab: 'passes' });
+                      }}
+                    />
+                  </>
+                ) : (
+                  <Button
+                    title="Unblock Slot"
+                    icon={Unlock}
+                    variant="success"
+                    onPress={() => {
+                      unblockSlot(selectedDateKey, activeSlot.time);
+                      setFeedback(`Unblocked ${activeSlot.time} on ${dayMeta.fullDateTag}.`);
+                      setActiveSlot(null);
+                    }}
+                  />
+                )}
+              </View>
+            ) : activeSlot?.status === 'Passed' ? (
+              <View style={{ gap: 12 }}>
+                <View style={[styles.detailPillBox, { backgroundColor: SLOT_THEME.passedBg }]}>
+                  <Clock3 size={16} color={SLOT_THEME.passedText} />
+                  <Text style={[styles.detailPillMsg, { color: SLOT_THEME.passedText }]}>
+                    Time Passed • This slot is closed for new bookings
+                  </Text>
+                </View>
                 <Button
-                  title="Unblock Slot"
-                  icon={Unlock}
-                  variant="success"
-                  onPress={() => {
-                    unblockSlot(selectedDateKey, activeSlot.time);
-                    setFeedback(`Unblocked ${activeSlot.time} on ${dayMeta.fullDateTag}.`);
-                    setActiveSlot(null);
-                  }}
+                  title="Close"
+                  variant="outline"
+                  onPress={() => setActiveSlot(null)}
                 />
               </View>
             ) : null}
@@ -1324,7 +1368,7 @@ export function BlockSlotScreen({ navigation, route }) {
   const { getSlotsForDate, blockSlotsBulk, unblockSlotsBulk } = useApp();
   const [dateKey, setDateKey] = useState(normalizeDateKey(route.params?.dateKey || toDateKey(0)));
   const slots = getSlotsForDate(dateKey);
-  const selectable = slots.filter((s) => s.status !== 'Booked');
+  const selectable = slots.filter((s) => s.status !== 'Booked' && s.status !== 'Passed');
   const [selectedTimes, setSelectedTimes] = useState(
     selectable[0]?.time ? [selectable[0].time] : [],
   );
@@ -1466,16 +1510,16 @@ export function BlockSlotScreen({ navigation, route }) {
       </View>
       <View style={styles.slotGrid}>
         {slots.map((slot) => {
-          const isBooked = slot.status === 'Booked';
+          const isUnavailable = slot.status === 'Booked' || slot.status === 'Passed';
           const isSelected = selectedTimes.includes(slot.time);
           return (
             <Pressable
               key={slot.id}
-              disabled={isBooked}
+              disabled={isUnavailable}
               onPress={() => toggleTimeSelection(slot.time)}
               style={[
                 styles.pickSlot,
-                isBooked && styles.pickSlotBooked,
+                isUnavailable && styles.pickSlotBooked,
                 isSelected && styles.pickSlotActive,
               ]}
             >
@@ -1486,7 +1530,7 @@ export function BlockSlotScreen({ navigation, route }) {
                 maxFontSizeMultiplier={1.15}
                 style={[
                   styles.pickTime,
-                  isBooked && { color: colors.subtle },
+                  isUnavailable && { color: colors.subtle },
                   isSelected && { color: colors.white },
                 ]}
               >
@@ -1836,6 +1880,11 @@ const styles = StyleSheet.create({
   },
   slotCardBlockedBorder: {
     borderColor: '#FDE0A6',
+  },
+  slotCardPassed: {
+    backgroundColor: '#F4F6FA',
+    borderColor: '#E2E8F0',
+    opacity: 0.72,
   },
   slotCardTop: {
     flexDirection: 'row',

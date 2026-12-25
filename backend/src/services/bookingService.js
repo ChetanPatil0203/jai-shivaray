@@ -145,6 +145,15 @@ async function createBatchBookings({
         continue;
       }
 
+      const [membershipRows] = await conn.query(
+        "SELECT id, time_slot FROM memberships WHERE status = 'Active' AND start_date <= ? AND end_date >= ?",
+        [dateKey, dateKey],
+      );
+      if (membershipRows.some((m) => doTimeSlotsOverlap(m.time_slot, canonicalTime))) {
+        skippedDates.push({ date: dateKey, reason: 'Monthly pass reserved' });
+        continue;
+      }
+
       maxNum += 1;
       createdBookings.push({ id: `JSK-${maxNum}`, date: dateKey });
     }
@@ -157,7 +166,9 @@ async function createBatchBookings({
         targetDates.length === 1
           ? firstReason === 'Slot blocked'
             ? 'One or more hours in this slot are currently blocked. Unblock them first to book.'
-            : 'Selected slot overlaps with an existing active booking.'
+            : firstReason === 'Monthly pass reserved'
+              ? 'This slot is reserved for an active Monthly Pass member on this date.'
+              : 'Selected slot overlaps with an existing active booking.'
           : 'All selected dates for this time slot are already booked or blocked.',
         { skippedDates },
       );

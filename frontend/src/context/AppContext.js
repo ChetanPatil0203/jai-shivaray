@@ -442,16 +442,37 @@ export function AppProvider({ children }) {
 
   const getSlotsForDate = useCallback(
     (dateInput) => {
-      const dateKey = normalizeDateKey(dateInput || toDateKey(0));
+      const now = new Date();
+      const todayKey = toDateKey(0, now);
+      const currentHour = now.getHours();
+      const dateKey = normalizeDateKey(dateInput || todayKey);
       const dateBlocks = blockedByDate[dateKey] || {};
       return BASE_TIME_SLOTS.map((base) => {
         const activeBooking = bookings.find(
           (b) => b.date === dateKey && b.status !== 'Cancelled' && doTimeSlotsOverlap(b.time, base.time),
         );
         const blockReason = dateBlocks[base.time];
+        const activePass = memberships.find(
+          (m) =>
+            m.status === 'Active' &&
+            m.startDate <= dateKey &&
+            m.endDate >= dateKey &&
+            doTimeSlotsOverlap(m.timeSlot, base.time),
+        );
+        const isPast = dateKey < todayKey || (dateKey === todayKey && base.hour <= currentHour);
+
         let status = 'Available';
-        if (activeBooking) status = 'Booked';
-        else if (blockReason) status = 'Blocked';
+        let effectiveBlockReason = blockReason || '';
+        if (activeBooking) {
+          status = 'Booked';
+        } else if (blockReason) {
+          status = 'Blocked';
+        } else if (activePass) {
+          status = 'Blocked';
+          effectiveBlockReason = `Monthly Pass · ${activePass.customer}`;
+        } else if (isPast) {
+          status = 'Passed';
+        }
 
         return {
           ...base,
@@ -459,12 +480,14 @@ export function AppProvider({ children }) {
           date: dateKey,
           court: 'Court 1',
           status,
+          isPast,
           booking: activeBooking || null,
-          blockReason: blockReason || '',
+          membership: !activeBooking && !blockReason ? activePass || null : null,
+          blockReason: effectiveBlockReason,
         };
       });
     },
-    [bookings, blockedByDate],
+    [bookings, blockedByDate, memberships],
   );
 
   const addBatchBookings = useCallback(
@@ -565,13 +588,23 @@ export function AppProvider({ children }) {
         );
         const checkSlots = coveredTimes.length ? coveredTimes : [timeSlot];
         const isBlocked = checkSlots.some((slotStr) => Boolean(blockedByDate[dateKey]?.[slotStr]));
+        const isMonthlyReserved = memberships.some(
+          (m) =>
+            m.status === 'Active' &&
+            m.startDate <= dateKey &&
+            m.endDate >= dateKey &&
+            doTimeSlotsOverlap(m.timeSlot, timeSlot),
+        );
 
         if (duplicate) {
           skippedDates.push({ date: dateKey, reason: 'Already booked' });
           return;
         }
-        if (isBlocked) {
-          skippedDates.push({ date: dateKey, reason: 'Slot blocked' });
+        if (isBlocked || isMonthlyReserved) {
+          skippedDates.push({
+            date: dateKey,
+            reason: isMonthlyReserved ? 'Monthly pass reserved' : 'Slot blocked',
+          });
           return;
         }
 
@@ -656,6 +689,7 @@ export function AppProvider({ children }) {
     [
       bookings,
       blockedByDate,
+      memberships,
       courtSettings.pricePerHour,
       notificationPrefs.bookingAlerts,
       syncWithBackend,
@@ -947,8 +981,60 @@ export function AppProvider({ children }) {
 
       const startKey = normalizeDateKey(payload.startDate || toDateKey(0));
       const days = Math.max(1, Number(payload.durationDays || 30));
-      const endKey = addDaysToDateKey(startKey, days);
+      const endKey = payload.endDate
+        ? normalizeDateKey(payload.endDate)
+        : addDaysToDateKey(startKey, days);
       const fee = Math.max(0, Number(payload.monthlyFee || 2500));
+
+      // Online-First: create directly in MySQL so slots immediately block across Website & Admin Apps
+      try {
+        if (!isRemoteToken(getAuthToken())) {
+          const creds = await getOfflineCredentials();
+          const loginRes = await api.login(creds.username || creds.phone, creds.password);
+          if (loginRes?.token) setAuthToken(loginRes.token);
+        }
+        const res = await api.createMembership({
+          customer: cleanName,
+          phone: cleanPhone,
+          timeSlot: payload.timeSlot,
+          planName: String(payload.planName || 'Monthly Pass').trim(),
+          monthlyFee: fee,
+          startDate: startKey,
+          endDate: endKey,
+          durationDays: days,
+          payment: payload.payment === 'Unpaid' ? 'Unpaid' : 'Paid',
+          method: payload.method === 'Cash' ? 'Cash' : 'Online / QR',
+        });
+        if (res?.membership) {
+          setMemberships((current) => {
+            const exists = current.some((m) => m.id === res.membership.id);
+            return exists
+              ? current.map((m) => (m.id === res.membership.id ? res.membership : m))
+              : [res.membership, ...current];
+          });
+          setPendingSync(false);
+          syncWithBackend({ silent: true });
+          return { membership: res.membership };
+        }
+      } catch (err) {
+        if (err?.status && err.status < 500) {
+          return { error: err.message };
+        }
+      }
+
+      // Offline conflict guard + local creation
+      const passConflict = memberships.find(
+        (m) =>
+          m.status === 'Active' &&
+          m.startDate <= endKey &&
+          m.endDate >= startKey &&
+          doTimeSlotsOverlap(m.timeSlot, payload.timeSlot),
+      );
+      if (passConflict) {
+        return {
+          error: `${payload.timeSlot} already has an active Monthly Pass (${passConflict.customer}: ${passConflict.startDate} to ${passConflict.endDate}).`,
+        };
+      }
 
       let maxNum = 102;
       memberships.forEach((m) => {
@@ -974,13 +1060,32 @@ export function AppProvider({ children }) {
       scheduleAutoSync();
       return { membership: newPass };
     },
-    [memberships, scheduleAutoSync, pushActivity],
+    [memberships, scheduleAutoSync, pushActivity, syncWithBackend],
   );
 
   const renewMembership = useCallback(
     async (id, payload = {}) => {
       const target = memberships.find((m) => m.id === id);
       if (!target) return { error: 'Membership not found.' };
+      try {
+        if (isRemoteToken(getAuthToken())) {
+          const res = await api.renewMembership(id, {
+            durationDays: Number(payload.durationDays || 30),
+            payment: payload.payment === 'Unpaid' ? 'Unpaid' : 'Paid',
+            method: payload.method === 'Cash' ? 'Cash' : 'Online / QR',
+          });
+          if (res?.membership) {
+            setMemberships((current) => current.map((m) => (m.id === id ? res.membership : m)));
+            setPendingSync(false);
+            syncWithBackend({ silent: true });
+            return { membership: res.membership };
+          }
+        }
+      } catch (err) {
+        if (err?.status && err.status < 500) {
+          return { error: err.message };
+        }
+      }
       const todayKey = toDateKey(0);
       const baseDate = target.endDate >= todayKey ? target.endDate : todayKey;
       const nextEnd = addDaysToDateKey(baseDate, Math.max(1, Number(payload.durationDays || 30)));
@@ -997,7 +1102,7 @@ export function AppProvider({ children }) {
       scheduleAutoSync();
       return { membership: updatedPass };
     },
-    [memberships, scheduleAutoSync, pushActivity],
+    [memberships, scheduleAutoSync, pushActivity, syncWithBackend],
   );
 
   const updateMembershipStatus = useCallback(
@@ -1023,11 +1128,23 @@ export function AppProvider({ children }) {
   const deleteMembership = useCallback(
     async (id) => {
       setMemberships((current) => current.filter((m) => m.id !== id));
+      try {
+        if (isRemoteToken(getAuthToken())) {
+          await api.deleteMembership(id);
+          setPendingSync(false);
+          syncWithBackend({ silent: true });
+          return { deleted: true };
+        }
+      } catch (err) {
+        if (err?.status && err.status < 500) {
+          return { error: err.message };
+        }
+      }
       setDeletedMembershipIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
       scheduleAutoSync();
       return { deleted: true };
     },
-    [scheduleAutoSync],
+    [scheduleAutoSync, syncWithBackend],
   );
 
   const createExpense = useCallback(

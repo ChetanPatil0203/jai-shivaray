@@ -1,5 +1,12 @@
 const { pool } = require('../config/db');
-const { makeId, mapMembership, normalizeDateKey, normalizePhoneDigits, toDateKey } = require('../db/mappers');
+const {
+  doTimeSlotsOverlap,
+  makeId,
+  mapMembership,
+  normalizeDateKey,
+  normalizePhoneDigits,
+  toDateKey,
+} = require('../db/mappers');
 const AppError = require('../utils/AppError');
 
 function addDaysToDateKey(dateKey, days) {
@@ -21,6 +28,7 @@ async function createMembership({
   planName = 'Monthly Pass',
   monthlyFee = 2500,
   startDate,
+  endDate,
   durationDays = 30,
   payment = 'Paid',
   method = 'Online / QR',
@@ -34,8 +42,37 @@ async function createMembership({
   }
 
   const startKey = normalizeDateKey(startDate || toDateKey(0));
-  const endKey = addDaysToDateKey(startKey, Math.max(1, Number(durationDays || 30)));
+  const endKey = endDate
+    ? normalizeDateKey(endDate)
+    : addDaysToDateKey(startKey, Math.max(1, Number(durationDays || 30)));
+  if (endKey < startKey) {
+    throw new AppError(400, 'Pass end date must be on or after the start date.');
+  }
   const fee = Math.max(0, Number(monthlyFee || 2500));
+
+  const [existingPasses] = await pool.query(
+    "SELECT id, customer_name, time_slot, start_date, end_date FROM memberships WHERE status = 'Active' AND start_date <= ? AND end_date >= ?",
+    [endKey, startKey],
+  );
+  const passConflict = existingPasses.find((m) => doTimeSlotsOverlap(m.time_slot, timeSlot));
+  if (passConflict) {
+    throw new AppError(
+      409,
+      `${timeSlot} already has an active Monthly Pass (${passConflict.customer_name}: ${passConflict.start_date} to ${passConflict.end_date}).`,
+    );
+  }
+
+  const [activeBookings] = await pool.query(
+    "SELECT id, booking_date, time_slot FROM bookings WHERE status <> 'Cancelled' AND booking_date >= ? AND booking_date <= ?",
+    [startKey, endKey],
+  );
+  const bookingConflict = activeBookings.find((b) => doTimeSlotsOverlap(b.time_slot, timeSlot));
+  if (bookingConflict) {
+    throw new AppError(
+      409,
+      `Existing booking ${bookingConflict.id} already occupies ${timeSlot} on ${bookingConflict.booking_date}. Choose another start date or time slot.`,
+    );
+  }
 
   const [allCustomers] = await pool.query('SELECT * FROM customers');
   const custMatch = allCustomers.find((c) => normalizePhoneDigits(c.phone) === digits);
